@@ -1,0 +1,306 @@
+# 履歷信件篩選管理系統：架構與分頁說明（v2）
+
+> 本文件是全組共同的規範。依據：《需求規格書 v0.1》、《低保真線框圖》、《元件邏輯規格（工程實作版）》。
+> 三份文件有出入時，以《元件邏輯規格》與 MVP 分工表為準，衝突處見第 12 節。
+> 修改規範時：先在群組提出，確認後更新本文件，再改程式碼。
+
+---
+
+## 1. 系統一句話說明
+
+系統自動收取招募信箱的應徵信、解析履歷；HR 在後台篩選後轉寄用人主管；週報由系統自動產出。
+
+## 2. MVP 範圍
+
+| 模組 | 內容 | 本版 |
+|---|---|---|
+| M1 登入／登出 | 帳密登入、登出 | 要做（閒置登出不做） |
+| M2 履歷管理 | 收信、解析、列表、搜尋篩選、詳情、狀態、批次操作 | 要做 |
+| M3 信件轉寄 | 選用人主管、預覽、寄出 | 要做 |
+| M4 已封存履歷 | 封存、查看、還原、永久刪除（僅管理員） | 要做 |
+| M5 首頁儀表板 | 卡片、趨勢、週報、匯出 PDF | 要做 |
+| M6 權限管理 | 職缺與負責人 | 只做職缺 |
+| M6 權限管理 | 帳號管理、操作紀錄頁 | **不做**（操作紀錄仍由後端寫入） |
+
+## 3. 技術選擇
+
+| 層 | 技術 | 版本（`frontend/package.json`） | 說明 |
+|---|---|---|---|
+| 前端框架 | React | `^18.3.1`（react、react-dom） | 單頁應用 |
+| 語言 | TypeScript（strict） | `^5.9.3` | 不使用 `any` |
+| 建置工具 | Vite | `^8.4.1` | 開發伺服器與打包；`npm run build` 會先執行 `tsc --noEmit` |
+| Vite 外掛 | @vitejs/plugin-react | `^6.3.1` | React 支援 |
+| 路由 | React Router | `react-router-dom` `^6.30.6` | 巢狀路由，`<Outlet />` |
+| UI | Ant Design | `antd` `^5.29.3` | 表格、表單、彈窗、選單；繁中語系 `zh_TW` |
+| 資料請求 | TanStack Query | `@tanstack/react-query` `^5.108.4` | 所有 API 呼叫都透過它 |
+| 型別套件 | @types/react、@types/react-dom | `^18.3.32`、`^18.3.7` | 開發依賴 |
+| 後端 | FastAPI（Python） | — | REST API，自動產生 OpenAPI |
+| 資料庫 | 待定案 | — | 表結構變更只能用 migration |
+
+> 安裝與啟動：`cd frontend`、`npm install`、`npm run dev`。檢查：`npm run typecheck`、`npm run build`。
+
+## 4. 專案結構
+
+```
+hr-homework/
+├── docs/                       # 文件（本檔案與 PROMPT_SKELETON.md）
+├── config/jobs.yaml            # 職缺與必要條件
+├── backend/
+│   ├── main.py                 # 入口，只負責註冊路由
+│   ├── core/                   # 設定、資料庫連線、JWT、權限檢查（共用，只有負責 auth 的人修改）
+│   ├── features/               # 功能模組，每個功能一個資料夾
+│   │   ├── auth/               # 登入、登出、目前使用者
+│   │   ├── importer/           # 收信與解析
+│   │   ├── resumes/            # 列表、詳情、狀態、轉寄、封存、還原、刪除
+│   │   ├── dashboard/          # 首頁統計、週報、PDF
+│   │   └── jobs/               # 職缺與平台職缺名稱對照
+│   └── tests/
+└── frontend/
+    └── src/
+        ├── app/                # 全域設定：路由表、選單表、入口、落地頁規則
+        ├── layout/             # 共用版面：Header、側邊選單
+        ├── auth/               # 角色型別、目前使用者、角色守門
+        ├── components/         # 共用元件（與業務無關）
+        ├── features/           # 業務元件：彈窗、專屬表單（多個頁面共用的放這裡）
+        ├── pages/              # 頁面，一頁一個資料夾，只負責組裝
+        ├── api/                # 請求函式、錯誤處理、自動產生的型別
+        └── lib/                # 常數、格式化、URL 參數 hook
+```
+
+### 資料夾用途
+
+| 資料夾 | 可以放 | 不可以放 |
+|---|---|---|
+| `app/` | 路由表、選單表、落地頁規則、入口 | 頁面內容 |
+| `layout/` | Header、側邊選單、版面骨架 | 業務邏輯 |
+| `auth/` | 角色型別、目前使用者、角色守門 | 登入表單（放在 `pages/login/`） |
+| `components/` | 通用元件 | 寫死的業務欄位、API 呼叫 |
+| `features/` | 彈窗、業務專屬表單與小元件 | 整頁內容 |
+| `pages/` | 取資料、排版、組裝 features 與 components | 大量邏輯、可重用的元件 |
+| `api/` | 請求函式、錯誤型別、型別定義 | 頁面狀態 |
+| `lib/` | 常數、格式化、`useQueryState` | React 元件 |
+
+**判斷準則**：與業務無關且會被多頁使用 → `components/`；與某個業務功能有關 → `features/`；整頁 → `pages/`。
+
+## 5. 角色與權限
+
+| 角色 | 代碼 | 登入後落地頁 | 可見資料範圍 |
+|---|---|---|---|
+| 系統管理員 | `admin` | `/` 首頁 | 全部職缺，含「未分類」 |
+| 招募專員 | `recruiter` | `/` 首頁 | 負責職缺的履歷（含已封存），看不到「未分類」 |
+| 用人主管 | `manager` | `/resumes` 履歷列表 | 只有轉寄給自己的履歷，全部唯讀 |
+
+- **資料範圍一律由後端過濾**，前端隱藏只是體驗；直接呼叫 API 也要回 403。
+- 更換職缺負責人後，可見範圍立即切換，不需重新登入。
+
+### 權限矩陣（摘要）
+
+| 功能 | admin | recruiter | manager |
+|---|---|---|---|
+| 首頁與週報統計 | 全部 | 負責職缺 | — |
+| 匯出統計 PDF | 全部 | 負責職缺 | — |
+| 履歷列表與詳情 | 全部 | 負責職缺 | 轉寄給自己的（唯讀） |
+| 下載附件 | ✓ | ✓ | 轉寄給自己的 |
+| 變更狀態、加備註 | ✓ | ✓ | — |
+| 轉寄給用人主管 | ✓ | ✓ | — |
+| 封存、還原 | ✓ | ✓ | — |
+| 永久刪除 | ✓ | — | — |
+| 職缺與負責人 | ✓ | — | — |
+
+## 6. 頁面地圖
+
+路由與選單只在 `frontend/src/app/routes.tsx` 與 `frontend/src/app/menu.ts` 登記，頁面內不判斷角色。
+
+| 編號 | 路徑 | 頁面 | 資料夾 | 可用角色 | 選單 | MVP |
+|---|---|---|---|---|---|---|
+| P01 | `/login` | 登入 | `pages/login/` | 未登入 | — | 做 |
+| P02 | `/` | 首頁儀表板 | `pages/dashboard/` | admin、recruiter | 首頁 | 做 |
+| P03 | `/resumes` | 履歷列表 | `pages/resumes/` | 全部 | 履歷 | 做 |
+| P04 | `/resumes/:id` | 履歷詳情 | `pages/resume-detail/` | 全部（manager 限自己的） | — | 做 |
+| P05 | `/archived` | 已封存履歷 | `pages/archived/` | admin、recruiter | 已封存履歷 | 做 |
+| P06 | `/admin/accounts` | 帳號管理 | — | admin | — | **不做** |
+| P07 | `/admin/jobs` | 職缺與負責人 | `pages/admin/jobs/` | admin | 權限管理 | 做 |
+| P08 | `/admin/logs` | 操作紀錄 | — | admin | — | **不做**（後端照寫） |
+| P09 | 任何路徑（權限不足時） | 無權限 | `pages/forbidden/` | 全部 | — | 做 |
+| P10 | `*` | 找不到頁面 | `pages/not-found/` | 全部 | — | 做 |
+| — | `/403` | 無權限（直接開啟此路徑時） | `pages/forbidden/` | 全部 | — | 做 |
+
+> `/403` 路由只供直接開啟時顯示；權限不足時 P09 直接渲染在原網址，不會導向 `/403`。
+
+### P09、P10 頁面內容
+
+| 頁面 | 顯示內容 | 按鈕 | 觸發來源 |
+|---|---|---|---|
+| P09 無權限 | 「你沒有權限查看此頁面」 | 依角色：admin、recruiter 為「回到首頁」（→ `/`）；manager 為「回到履歷列表」（→ `/resumes`） | 路由守門判定角色不符；頁面 API 回 403；直接開啟 `/403` |
+| P10 找不到頁面 | 「找不到此頁面」 | 同上 | 未定義的路徑；詳情 API 回 404（履歷不存在或已永久刪除） |
+
+兩頁都在 `AppLayout` 內顯示，保留選單與 Header。
+
+### 選單（`app/menu.ts`）
+
+| 項目 | 路徑 | 角色 |
+|---|---|---|
+| 首頁 | `/` | admin、recruiter |
+| 履歷 | `/resumes` | admin、recruiter、manager |
+| 已封存履歷 | `/archived` | admin、recruiter |
+| 權限管理 | `/admin/jobs` | admin |
+
+- 不可見的選單**直接不渲染**，不用停用（disabled）顯示。
+- 權限管理目前只有一項，**不使用 Tabs**。日後新增帳號與操作紀錄時再補。
+- 用人主管只會看到「履歷」。
+
+### 落地與跳轉規則（`app/homePath.ts`）
+
+- 登入後：admin、recruiter → `/`；manager → `/resumes`。
+- 已登入者進入 `/login`：直接轉到落地頁。**（待 auth 完成後實作；目前沒有登入狀態可判斷）**
+- `/admin` 導向 `/admin/jobs`。
+- 403 頁的按鈕：admin、recruiter 回 `/`；manager 回 `/resumes`。
+
+## 7. 全站行為
+
+| 情況 | 規則 |
+|---|---|
+| API 回 401 | 清除前端使用者狀態，導向 `/login?next=原網址`，登入後回原網址。**目前只做導向（`api/client.ts` 的預設行為）；清除狀態待 auth 完成後實作** |
+| 頁面層級 403 | 顯示 P09，**網址保持原路徑，不改寫** |
+| 按鈕層級 403 | 顯示「你沒有權限執行此操作」 |
+| 頁面層級 404 | 顯示 P10 |
+| 未定義路徑 | 顯示 P10 |
+| 登出後按上一頁 | 因 Session 已失效，重新請求得 401，不可顯示履歷內容 |
+| 載入中 | 表格或卡片顯示「載入中」；送出中按鈕 disabled，防止重複送出 |
+| 空狀態 | 表格無資料顯示「沒有符合條件的履歷」；有篩選時加「清除篩選」 |
+| API 失敗 | 顯示錯誤訊息與「重試」；表單保留已輸入內容 |
+| 彈窗關閉 | 「取消」、右上 ×、Esc 都關閉且不送出；送出成功才關閉；失敗留在彈窗內顯示錯誤 |
+| 解析不到的欄位 | 顯示「未解析」，不留白 |
+| 系統值為空 | 顯示「—」（例：未分類履歷的負責 HR） |
+| 日期時間 | 台北時間，顯示 `YYYY/MM/DD HH:mm`；日期選擇器為 `YYYY/MM/DD` |
+| 不顯示欄位 | 性別、年齡、出生日期、身高體重、婚姻、兵役，不出現在任何列表、詳情、搜尋、統計 |
+| 信件內容 | 一律當純文字（跳脫 HTML），不執行其中的連結、腳本或指示 |
+
+## 8. URL 與列表狀態
+
+- 列表的**搜尋、篩選、排序、頁碼都寫進 query string**。
+- 好處：首頁卡片可帶篩選跳轉；詳情頁可依同一組條件算上一份／下一份；重新整理不遺失。
+- 共用 hook：`lib/query-state.ts` 的 `useQueryState`。
+  - 任一篩選條件變更時，頁碼重設為 1；換頁與排序不重設。
+  - 預設值不寫進網址。
+
+## 9. 履歷狀態流程
+
+履歷有 5 個狀態。**「封存」是獨立旗標 `is_archived`，不是狀態**；還原時回到封存前的狀態。
+
+| 目前狀態 | 進入方式 | 下拉選單可選 |
+|---|---|---|
+| 待篩選 | 收信後系統自動建立 | 未錄取（「已轉寄主管」只能經轉寄產生） |
+| 已轉寄主管 | 轉寄成功後自動變更 | 面試中、未錄取 |
+| 面試中 | HR 手動 | 已錄取、未錄取 |
+| 已錄取 | HR 手動 | 無（結案，可封存） |
+| 未錄取 | HR 手動 | 無（結案，可封存） |
+
+- 任何狀態都可封存；已轉寄主管的履歷可再轉寄給其他主管。
+- **後端驗證狀態轉換是否合法**，不合法回 400。前端選單只是體驗。
+
+### 共用常數（`lib/constants.ts`）
+
+- `RESUME_STATUS`：5 個狀態與顏色對應，給 `StatusTag` 使用。
+- `ARCHIVE_REASONS`：不符資格、已錄取、已婉拒、重複投遞、非應徵信、其他。
+- `SOURCE_CHANNELS`：A 人力銀行、B 人力銀行、C 打工平台、D 人才網、內推、自行投遞。
+
+## 10. 共用元件（`components/`）
+
+| 元件 | 用途 | 主要 props |
+|---|---|---|
+| `PageHeader` | 頁面標題與右側操作區 | `title`、`extra?` |
+| `DataTable` | 包裝 Ant Design Table，支援伺服器端分頁與排序 | `columns`、`dataSource`、`loading`、`rowKey`、`pagination`、`sort`、`onRowClick?` |
+| `StatusTag` | 狀態標籤 | `status` |
+| `ConfirmDialog` | 確認視窗，危險操作用紅色 | `open`、`title`、`content?`、`danger?`、`confirmText`、`onConfirm`、`onCancel` |
+| `ReasonModal` | 必選原因（封存用） | `open`、`title`、`options`、`onSubmit(reason)`、`onCancel`、`errorMessage?` |
+| `EmptyState` | 空狀態 | `description`、`action?` |
+| `ErrorPanel` | 錯誤與重試 | `message`、`onRetry?` |
+| `LoadingBlock` | 載入中的統一外觀 | — |
+
+## 11. 彈窗與業務元件（`features/`）
+
+以下一律用彈窗，**不另開頁面**。
+
+| 彈窗 | 放在 | 使用頁面 | 負責模組 |
+|---|---|---|---|
+| 轉寄（收件人、主旨、內文、附件） | `features/resumes/ForwardModal.tsx` | P03、P04 | 履歷與轉寄 |
+| 轉寄確認 | `features/resumes/ForwardConfirmModal.tsx` | P04 | 履歷與轉寄 |
+| 封存原因 | `features/resumes/ArchiveModal.tsx`（內部用 `ReasonModal`） | P03、P04 | 履歷與轉寄 |
+| 永久刪除確認 | `features/resumes/PermanentDeleteModal.tsx` | P05 | 履歷與轉寄 |
+| 職缺表單（含平台職缺名稱對照） | `features/admin/jobs/JobForm.tsx` | P07 | 職缺與負責人 |
+
+> `features/admin/` 對應「權限管理」模組，與 `pages/admin/` 的結構一致：`pages/admin/jobs/` ↔ `features/admin/jobs/`。之後的帳號管理（P06）與操作紀錄（P08）也放在 `features/admin/` 下。
+
+> 閒置登出提醒：MVP 不做，不建立檔案。
+
+## 12. 需求文件之間的衝突（以下為目前採用的做法）
+
+| 項目 | 舊版文件 | 目前採用 | 待確認 |
+|---|---|---|---|
+| 已封存路徑 | `/archive` | `/archived` | — |
+| 權限管理 | 三個分頁 | 只做職缺，不用 Tabs | 日後帳號與紀錄頁的分頁方式 |
+| 閒置登出 | 做 | MVP 不做 | — |
+| 403 行為 | 導向 `/403` | 保留原網址顯示 P09 | — |
+| 登入落點 | US-01 寫「履歷列表」 | admin、recruiter → `/`，manager → `/resumes` | 修正 US-01 文字 |
+| 轉寄後狀態 | 未定義 | 只有「待篩選」時改為「已轉寄主管」；其他狀態只記轉寄紀錄 | 待 PM 確認 |
+| 週報「收到履歷數」 | 未定義 | 不含系統自動封存的非應徵信 | 待 PM 確認 |
+| recruiter 打開他人職缺的履歷 | 規格寫 403 | 依規格回 403；若要不透露編號存在則改 404，前後端需一致 | 待 PM 確認 |
+| 平台職缺名稱對照變更 | 未定義 | 儲存時自動重新歸類「未分類」履歷 | 待 PM 確認 |
+
+## 13. 分工
+
+依《元件邏輯規格》的分工對照（前端 C、D；API 負責人 A、B）。
+
+| 負責人 | 範圍 | 可直接修改 |
+|---|---|---|
+| 前端 C | P00 共用框架、P01 登入、P03 履歷列表、P05 已封存履歷、P09、P10 | `layout/`、`auth/`、`app/`、`pages/login/`、`pages/resumes/`、`pages/archived/`、`pages/forbidden/`、`pages/not-found/` |
+| 前端 D | P02 首頁、P04 履歷詳情與彈窗、P07 職缺與負責人 | `pages/dashboard/`、`pages/resume-detail/`、`pages/admin/jobs/`、`features/` |
+| API A | 登入、目前使用者、履歷查詢與狀態、轉寄、封存與刪除 | `backend/features/auth/`、`backend/features/resumes/` |
+| API B | 首頁統計、週報、PDF、職缺與對照 | `backend/features/dashboard/`、`backend/features/jobs/` |
+| 收信與解析 | 收信、解析器、去重 | `backend/features/importer/` |
+
+> 實際人員名單以 PM 的分工表為準，上表若與分工表不同，以分工表為準。
+
+### 共用檔案規則
+
+- `app/routes.tsx`、`app/menu.ts`、`backend/main.py` 的路由註冊：每人只能**新增自己的那一行**。
+- `components/`、`auth/`、`layout/`、`lib/constants.ts`：只有前端 C 修改，其他人需要時先提出。
+- `backend/core/`：只有 API A 修改。
+- 資料表變更只能透過 migration，並在群組公告。
+
+## 14. 命名規範
+
+| 類別 | 規則 | 範例 |
+|---|---|---|
+| 資料夾 | 小寫，多字用連字號 | `resume-detail/`、`archived/` |
+| 元件檔 | PascalCase，檔名與元件同名 | `ForwardModal.tsx`、`Header.tsx` |
+| 頁面入口 | 一律 `index.tsx` | `pages/resumes/index.tsx` |
+| Hook | `use` 開頭，檔名與 hook 同名 | `auth/useCurrentUser.ts` |
+| `app/`、`auth/` 的工具檔 | camelCase | `app/homePath.ts` |
+| `lib/` 的工具檔 | 單字或小寫連字號，不以函式名命名 | `lib/format.ts`、`lib/constants.ts`、`lib/query-state.ts`（匯出 `useQueryState`，已定案保留） |
+| 路由 | 小寫，多字用連字號 | `/resumes/:id`、`/admin/jobs` |
+| 型別 | PascalCase | `CurrentUser`、`Role` |
+| 常數 | UPPER_SNAKE_CASE | `RESUME_STATUS` |
+| 後端模組 | 小寫、底線 | `features/importer/`、`dedup_service.py` |
+
+## 15. 新增頁面的步驟
+
+1. 在 `frontend/src/pages/<頁面名稱>/` 建立 `index.tsx`，只組裝元件。
+2. 業務彈窗與表單放在 `frontend/src/features/<模組>/`。
+3. 在 `app/routes.tsx` 新增一行路由，設定允許的角色。
+4. 若要出現在選單，在 `app/menu.ts` 新增一行。
+5. 不修改其他頁面或共用元件；需要時先提出。
+
+## 16. 目前狀態（骨架階段）
+
+- 只完成大框架：版面、路由、選單、角色守門、共用元件骨架、共用常數與 hook。
+- **尚無登入表單與真正的 auth**。P01 目前為待開發的空頁面。使用開發用帳號，Header 有「僅開發用」的角色切換，正式版移除。
+- 待修正（已知）：
+  - 缺少 `auth/RequireAuth.tsx` 佔位檔（保留登入守門的位置）。
+- 後端與資料庫細節待定案後補上。
+
+## 17. 修改方式
+
+- 修改分頁、角色、命名或分工：先在群組提出，確認後更新本文件，再改程式碼。
+- 程式碼與本文件不一致時，以本文件為準，並修正程式碼或提出修訂。

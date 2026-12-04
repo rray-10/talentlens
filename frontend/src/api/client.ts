@@ -1,0 +1,114 @@
+// API 客戶端骨架：封裝 fetch，回傳型別化結果；失敗時拋出 ApiError
+// 本次不呼叫任何真實 API，僅保留骨架。
+
+const API_BASE_URL = '/api';
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export interface RequestOptions {
+  method?: HttpMethod;
+  body?: unknown;
+}
+
+/**
+ * API 失敗時拋出。
+ * - 401：client 會先呼叫 unauthorized handler（清除使用者狀態、導向登入），再拋出。
+ * - 403：只拋出，由頁面層級決定畫面（本次只定義行為，不實作 API）。
+ * - 404、400 等：拋出，由呼叫端處理。
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+type UnauthorizedHandler = () => void;
+
+/**
+ * 預設行為：導向 /login?next=目前網址。
+ * 正式版應在此清除 auth 狀態（目前沒有登入，故只做導向）。
+ */
+let unauthorizedHandler: UnauthorizedHandler = () => {
+  const current = window.location.pathname + window.location.search + window.location.hash;
+  window.location.assign(`/login?next=${encodeURIComponent(current)}`);
+};
+
+/** 註冊 401 處理函式（例如由 auth 模組在登入後設定） */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler): void {
+  unauthorizedHandler = handler;
+}
+
+interface ErrorBody {
+  code: string;
+  message: string;
+}
+
+function isErrorBody(value: unknown): value is ErrorBody {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'code' in value &&
+    'message' in value &&
+    typeof value.code === 'string' &&
+    typeof value.message === 'string'
+  );
+}
+
+async function readErrorBody(response: Response): Promise<ErrorBody> {
+  try {
+    const body: unknown = await response.json();
+    if (isErrorBody(body)) {
+      return body;
+    }
+  } catch {
+    // 回應不是 JSON，使用下方的預設值
+  }
+  return {
+    code: `HTTP_${response.status}`,
+    message: response.statusText || '請求失敗',
+  };
+}
+
+/**
+ * 發出請求並回傳型別化的回應內容。
+ * 用法：const resumes = await apiRequest<ResumeListResponse>('/resumes?page=1');
+ */
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = 'GET', body } = options;
+
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', '網路連線失敗');
+  }
+
+  if (response.ok) {
+    // 204 No Content 沒有內容，呼叫端需自行以 T 標註對應型別
+    if (response.status === 204) {
+      return undefined as T;
+    }
+    return (await response.json()) as T;
+  }
+
+  const error = await readErrorBody(response);
+  if (response.status === 401) {
+    unauthorizedHandler();
+  }
+  throw new ApiError(response.status, error.code, error.message);
+}
