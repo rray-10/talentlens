@@ -1,4 +1,4 @@
-// 共用版面：Header、側邊選單、內容區（<Outlet />）
+// 共用版面：Header、側邊選單、內容區（<Outlet />）。顏色由 app/theme.ts 提供。
 import { Layout } from 'antd';
 import { Outlet } from 'react-router-dom';
 import { Header } from './Header';
@@ -12,10 +12,10 @@ export function AppLayout() {
     <Layout style={{ minHeight: '100vh', minWidth: DESKTOP_BASE_WIDTH }}>
       <Header />
       <Layout>
-        <Layout.Sider width={200} theme="light" style={{ background: '#fff' }}>
+        <Layout.Sider width={200}>
           <SideMenu />
         </Layout.Sider>
-        <Layout.Content style={{ padding: 24, background: '#f5f5f5' }}>
+        <Layout.Content style={{ padding: 24 }}>
           <Outlet />
         </Layout.Content>
       </Layout>

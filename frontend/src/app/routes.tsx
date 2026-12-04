@@ -1,5 +1,7 @@
-// 路由表：唯一登記處。每個頁面允許的角色寫在這裡，頁面內不判斷角色。
+// 路由表：路徑與角色來自 routeConfig.ts，這裡只負責把頁面元件接上去。
+import type { ReactNode } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { RequireAuth } from '../auth/RequireAuth';
 import { RequireRole } from '../auth/RequireRole';
 import { useCurrentUser } from '../auth/useCurrentUser';
 import { AppLayout } from '../layout/AppLayout';
@@ -12,6 +14,7 @@ import { NotFoundPage } from '../pages/not-found';
 import { ResumeDetailPage } from '../pages/resume-detail';
 import { ResumesPage } from '../pages/resumes';
 import { getHomeTarget } from './homePath';
+import { getRoute, type RouteKey } from './routeConfig';
 
 /** 首頁只給 admin、recruiter；其他角色（manager）導向自己的落地頁 */
 function HomeRedirect() {
@@ -19,67 +22,61 @@ function HomeRedirect() {
   return <Navigate to={getHomeTarget(user.role).path} replace />;
 }
 
+/** 依 routeConfig 的角色設定包上守門 */
+function guarded(key: RouteKey, element: ReactNode, fallback?: ReactNode) {
+  return (
+    <RequireRole roles={getRoute(key).roles} fallback={fallback}>
+      {element}
+    </RequireRole>
+  );
+}
+
 export const router = createBrowserRouter([
   {
     // 不需登入、不顯示選單與 Header
-    path: '/login',
+    path: getRoute('login').path,
     element: <LoginPage />,
   },
   {
-    // 以下皆在 AppLayout 內（保留選單與 Header）
-    element: <AppLayout />,
+    // 以下皆需登入，並在 AppLayout 內（保留選單與 Header）
+    element: (
+      <RequireAuth>
+        <AppLayout />
+      </RequireAuth>
+    ),
     children: [
       {
-        path: '/',
-        element: (
-          <RequireRole roles={['admin', 'recruiter']} fallback={<HomeRedirect />}>
-            <DashboardPage />
-          </RequireRole>
-        ),
+        path: getRoute('dashboard').path,
+        element: guarded('dashboard', <DashboardPage />, <HomeRedirect />),
       },
       {
-        path: '/resumes',
-        element: (
-          <RequireRole>
-            <ResumesPage />
-          </RequireRole>
-        ),
+        path: getRoute('resumes').path,
+        element: guarded('resumes', <ResumesPage />),
       },
       {
-        path: '/resumes/:id',
-        element: (
-          <RequireRole>
-            <ResumeDetailPage />
-          </RequireRole>
-        ),
+        path: getRoute('resumeDetail').path,
+        element: guarded('resumeDetail', <ResumeDetailPage />),
       },
       {
-        path: '/archived',
-        element: (
-          <RequireRole roles={['admin', 'recruiter']}>
-            <ArchivedPage />
-          </RequireRole>
-        ),
+        path: getRoute('archived').path,
+        element: guarded('archived', <ArchivedPage />),
       },
       {
+        // 別名：/admin 導向權限管理（不是獨立路由，不登記在 routeConfig）
         path: '/admin',
-        element: <Navigate to="/admin/jobs" replace />,
+        element: <Navigate to={getRoute('adminJobs').path} replace />,
       },
       {
-        path: '/admin/jobs',
-        element: (
-          <RequireRole roles={['admin']}>
-            <AdminJobsPage />
-          </RequireRole>
-        ),
+        path: getRoute('adminJobs').path,
+        element: guarded('adminJobs', <AdminJobsPage />),
       },
       {
         // 直接開啟的無權限頁
-        path: '/403',
+        path: getRoute('forbidden').path,
         element: <ForbiddenPage />,
       },
       {
-        path: '*',
+        path: getRoute('notFound').path,
         element: <NotFoundPage />,
       },
     ],

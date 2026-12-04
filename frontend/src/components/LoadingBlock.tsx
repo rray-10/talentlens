@@ -11,7 +11,10 @@ export function LoadingBlock() {
         minHeight: 200,
       }}
     >
-      <Spin size="large" tip="載入中" />
+      {/* antd 的 tip 只在包住內容時生效，因此 Spin 需包一個占位 div */}
+      <Spin size="large" tip="載入中">
+        <div style={{ minHeight: 120, minWidth: 200 }} />
+      </Spin>
     </div>
   );
 }

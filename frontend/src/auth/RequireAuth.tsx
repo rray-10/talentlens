@@ -1,12 +1,25 @@
-// 登入守門（佔位）：本次尚未接登入，所有人視為已登入，直接渲染內容。
-// 第一階段假資料版：未登入時導向 /login?next=目前網址。
-// 之後接登入時，只改這個檔案，路由表（app/routes.tsx）不用動。
+// 登入守門：未登入時導向 /login?next=目前網址，登入後回原網址（權限由 RequireRole 另外判斷）。
 import type { ReactNode } from 'react';
+import { Navigate, useLocation } from 'react-router-dom';
+import { LoadingBlock } from '../components/LoadingBlock';
+import { useAuthContext } from './AuthProvider';
 
 interface RequireAuthProps {
   children: ReactNode;
 }
 
 export function RequireAuth({ children }: RequireAuthProps) {
+  const { user, isReady } = useAuthContext();
+  const location = useLocation();
+
+  if (!isReady) {
+    return <LoadingBlock />;
+  }
+
+  if (user === null) {
+    const next = encodeURIComponent(`${location.pathname}${location.search}${location.hash}`);
+    return <Navigate to={`/login?next=${next}`} replace />;
+  }
+
   return <>{children}</>;
 }
