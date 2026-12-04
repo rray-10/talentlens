@@ -9,8 +9,6 @@
 | 文件 | 內容 |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架構、頁面地圖、角色權限、命名規範、分工（**開發前必讀**） |
-| [docs/PROMPT_SKELETON.md](docs/PROMPT_SKELETON.md) | 大框架的 AI prompt（已完成，保留作為紀錄） |
-
 ## 技術
 
 | 層 | 技術 |
@@ -23,7 +21,7 @@
 
 ```
 hr-homework/
-├── docs/          架構與 prompt 文件
+├── docs/          架構文件
 ├── config/        jobs.yaml（職缺與必要條件，待補）
 ├── backend/       FastAPI（目前為佔位檔）
 ├── frontend/      React 前端（見下方）

@@ -19,7 +19,7 @@ export function PageHeader({ title, extra }: PageHeaderProps) {
         marginBottom: 16,
       }}
     >
-      <Typography.Title level={3} style={{ margin: 0 }}>
+      <Typography.Title level={1} className="tl-page-title">
         {title}
       </Typography.Title>
       {extra !== undefined && extra !== null ? <Space wrap>{extra}</Space> : null}

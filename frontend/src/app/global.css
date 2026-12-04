@@ -1,0 +1,105 @@
+/* 全域樣式：只放 antd token 表達不了的部分。顏色一律使用 theme.ts 提供的 --tl-* 變數（隨深淺模式切換）。 */
+body {
+  margin: 0;
+  background: var(--tl-background);
+  color: var(--tl-text);
+  font-family: var(--tl-font);
+}
+
+/* 版面 */
+.tl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--tl-line);
+}
+
+.tl-brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.tl-brand-link {
+  display: block;
+  border-radius: 8px;
+}
+
+.tl-brand-link:focus-visible {
+  outline: 2px solid var(--tl-action);
+  outline-offset: 4px;
+}
+
+.tl-brand-subtitle {
+  padding-left: 16px;
+  border-left: 1px solid var(--tl-line);
+  color: var(--tl-muted);
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.tl-sider {
+  padding-top: 20px;
+  border-right: 1px solid var(--tl-line);
+}
+
+.tl-sider .ant-menu-item {
+  font-weight: 600;
+}
+
+.tl-sider .ant-menu-item-selected {
+  box-shadow: inset 3px 0 var(--tl-action);
+}
+
+.tl-page-title.ant-typography {
+  margin: 0;
+  letter-spacing: -0.035em;
+}
+
+.ant-tag {
+  border-radius: 20px;
+  font-weight: 700;
+}
+
+/* 登入頁 */
+.tl-login {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100vh;
+}
+
+.tl-login-brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 32px;
+  padding: clamp(40px, 8vw, 110px);
+  color: var(--tl-brand-text);
+  background: var(--tl-brand-bg) url('../assets/brand/login-graphic.svg') no-repeat center bottom / cover;
+}
+
+.tl-login-brand h1 {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.5;
+}
+
+.tl-login-main {
+  color: var(--tl-text);
+  background: var(--tl-background);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+}
+
+.tl-login-form {
+  width: 100%;
+  max-width: 410px;
+  padding: 32px;
+  background: var(--tl-surface);
+  border: 1px solid var(--tl-line);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(8 26 56 / 6%);
+}

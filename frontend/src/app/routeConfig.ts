@@ -1,5 +1,6 @@
 // 路由設定：唯一登記處。每條路由只寫一次（路徑、允許角色、選單），
 // routes.tsx 的守門、menu.ts 的側邊選單、登入頁的 next 權限判斷都從這裡產生。
+import { Archive, FileText, LayoutDashboard, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { matchPath } from 'react-router-dom';
 import { ROLES, type Role } from '../auth/roles';
 
@@ -15,6 +16,7 @@ export type RouteKey =
 
 export interface RouteMenu {
   label: string;
+  icon: LucideIcon;
   /** 反白判斷用的路徑前綴；「/」只做完全比對 */
   activePrefix: string;
 }
@@ -34,26 +36,26 @@ export const ROUTE_CONFIG: readonly RouteEntry[] = [
     key: 'dashboard',
     path: '/',
     roles: ['admin', 'recruiter'],
-    menu: { label: '首頁', activePrefix: '/' },
+    menu: { label: '首頁', icon: LayoutDashboard, activePrefix: '/' },
   },
   {
     key: 'resumes',
     path: '/resumes',
     roles: ROLES,
-    menu: { label: '履歷', activePrefix: '/resumes' },
+    menu: { label: '履歷', icon: FileText, activePrefix: '/resumes' },
   },
   { key: 'resumeDetail', path: '/resumes/:id', roles: ROLES },
   {
     key: 'archived',
     path: '/archived',
     roles: ['admin', 'recruiter'],
-    menu: { label: '已封存履歷', activePrefix: '/archived' },
+    menu: { label: '已封存履歷', icon: Archive, activePrefix: '/archived' },
   },
   {
     key: 'adminJobs',
     path: '/admin/jobs',
     roles: ['admin'],
-    menu: { label: '權限管理', activePrefix: '/admin' },
+    menu: { label: '權限管理', icon: ShieldCheck, activePrefix: '/admin' },
   },
   { key: 'forbidden', path: '/403' },
   { key: 'notFound', path: '*' },

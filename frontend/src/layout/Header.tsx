@@ -1,14 +1,19 @@
-// 頂部列：左側品牌（TalentLens），右側使用者姓名、角色與登出。背景色來自 app/theme.ts。
+// 頂部列：左側品牌（TalentLens），右側使用者姓名、角色與登出。樣式見 app/global.css。
 import { Button, Layout, Space, Typography } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { LogOut } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { getHomeTarget } from '../app/homePath';
+import { useThemeMode } from '../app/ThemeModeProvider';
 import { ROLE_LABELS } from '../auth/roles';
 import { useAuth } from '../auth/useAuth';
-import { BrandMark } from '../components/BrandMark';
-import { BRAND } from '../app/theme';
+import { Brand } from '../components/Brand';
+import { ThemeToggle } from '../components/ThemeToggle';
 
 export function Header() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { mode } = useThemeMode();
+  const home = getHomeTarget(user.role);
 
   const handleLogout = () => {
     // 先導向登入頁，再清除登入狀態，避免守門元件把使用者導向 next
@@ -17,35 +22,25 @@ export function Header() {
   };
 
   return (
-    <Layout.Header
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        color: BRAND.surface,
-        // 底部青綠色細線，對應初稿的輔色點綴
-        boxShadow: `inset 0 -2px 0 ${BRAND.accent}`,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <BrandMark size={32} ringColor="#FFFFFF" />
-        <div style={{ lineHeight: 1.2 }}>
-          <Typography.Text strong style={{ display: 'block', fontSize: 18, color: BRAND.surface, letterSpacing: 0.5 }}>
-            TalentLens
-          </Typography.Text>
-          <Typography.Text style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)' }}>
-            履歷信件篩選管理系統
-          </Typography.Text>
-        </div>
+    <Layout.Header className="tl-header">
+      <div className="tl-brand">
+        {/* 點 Logo 回到該角色的落地頁（用人主管為履歷列表） */}
+        <Link to={home.path} className="tl-brand-link" aria-label={`TalentLens，${home.label}`}>
+          <Brand background={mode} />
+        </Link>
+        <span className="tl-brand-subtitle">履歷信件篩選管理系統</span>
       </div>
 
       <Space size="large">
-        <Typography.Text style={{ color: BRAND.surface }}>
+        <Typography.Text>
           {user.name}（{ROLE_LABELS[user.role]}）
         </Typography.Text>
-        <Button ghost size="small" onClick={handleLogout}>
-          登出
-        </Button>
+        <Space size="small">
+          <ThemeToggle />
+          <Button icon={<LogOut size={16} aria-hidden="true" />} onClick={handleLogout}>
+            登出
+          </Button>
+        </Space>
       </Space>
     </Layout.Header>
   );

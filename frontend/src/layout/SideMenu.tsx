@@ -15,6 +15,7 @@ export function SideMenu() {
   const items: MenuProps['items'] = visibleItems.map((item) => ({
     key: item.key,
     label: item.label,
+    icon: <item.icon size={18} aria-hidden="true" />,
   }));
 
   const handleClick: MenuProps['onClick'] = ({ key }) => {
