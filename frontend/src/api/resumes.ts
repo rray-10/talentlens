@@ -123,3 +123,160 @@ export function fetchResumeList(params: ResumeListParams): Promise<ResumeListRes
   const query = toSearchParams(params).toString();
   return apiRequest<ResumeListResponse>(`/resumes${query === '' ? '' : `?${query}`}`);
 }
+
+// ---------- P04 履歷詳情 ----------
+
+/** 解析欄位：null 代表未解析（畫面顯示「未解析」） */
+export interface ResumeDetailFields {
+  id: number;
+  job_id: number | null;
+  job_title: string;
+  recruiter: string | null;
+  status: ResumeStatus;
+  completeness: '完整' | '部分' | null;
+  parse_failed: boolean;
+  needs_manual_fill: boolean;
+  duplicate_of: number | null;
+  received_at: string;
+  source: SourceChannel | null;
+  platform_title: string | null;
+  applied_at: string | null;
+  platform_code: string | null;
+  referrer: string | null;
+  name: string | null;
+  english_name: string | null;
+  email: string | null;
+  phone: string | null;
+  residence: string | null;
+  nationality: string | null;
+  employment_status: string | null;
+  work_type: string | null;
+  expected_salary: string | null;
+  available_date: string | null;
+  desired_location: string | null;
+  available_shifts: string | null;
+  contact_time: string | null;
+  school: string | null;
+  major: string | null;
+  degree: string | null;
+  graduation_year: number | null;
+  other_education: string | null;
+  experience_range: string | null;
+  certificates: string | null;
+  driving_license: string | null;
+  links: string | null;
+  cover_letter: string | null;
+  autobiography: string | null;
+  archived_at: string | null;
+  archive_reason: string | null;
+}
+
+export interface WorkExperience {
+  company: string | null;
+  title: string | null;
+  /** YYYY-MM */
+  start_month: string | null;
+  end_month: string | null;
+  is_current: boolean;
+  industry: string | null;
+  company_size: string | null;
+  description: string | null;
+}
+
+export interface LanguageSkill {
+  language: string;
+  listening: string | null;
+  speaking: string | null;
+  reading: string | null;
+  writing: string | null;
+}
+
+export interface ResumeEmail {
+  id: number;
+  kind: '應徵' | '追問';
+  subject: string | null;
+  sender: string;
+  received_at: string;
+  /** 一律為純文字（HTML 信件已在後端轉成文字） */
+  body: string;
+  is_read: boolean;
+}
+
+export interface ResumeAttachment {
+  id: number;
+  file_name: string;
+  mime_type: string | null;
+  file_size: number | null;
+}
+
+export interface StatusHistoryEntry {
+  event: '建立' | '狀態變更' | '封存' | '還原';
+  /** null = 系統 */
+  operator: string | null;
+  old_status: ResumeStatus | null;
+  new_status: ResumeStatus;
+  /** 封存、還原時為封存原因 */
+  note: string | null;
+  changed_at: string;
+}
+
+export interface ForwardEntry {
+  sent_at: string;
+  recipient: string;
+  result: '成功' | '失敗';
+  error_message: string | null;
+  sender: string;
+}
+
+export interface ResumeNote {
+  id: number;
+  content: string;
+  author: string;
+  created_at: string;
+}
+
+export interface ResumeDetail {
+  resume: ResumeDetailFields;
+  /** 重複投遞的前一筆，目前使用者是否有權查看（沒有權限時只顯示文字，不給連結） */
+  duplicate_accessible: boolean;
+  work_experiences: WorkExperience[];
+  skills: string[];
+  languages: LanguageSkill[];
+  /** 第一封為原始應徵信，其後為追問信 */
+  emails: ResumeEmail[];
+  attachments: ResumeAttachment[];
+  status_history: StatusHistoryEntry[];
+  forwards: ForwardEntry[];
+  /** 用人主管為 null（備註整塊不顯示） */
+  notes: ResumeNote[] | null;
+  can_edit: boolean;
+  /** 手動可選的下一個狀態；已封存、結案或無權限時為空陣列 */
+  next_statuses: ResumeStatus[];
+}
+
+/** 詳情（同時標為已讀）。無權 403、不存在 404，皆拋出 ApiError */
+export function fetchResumeDetail(id: number): Promise<ResumeDetail> {
+  return apiRequest<ResumeDetail>(`/resumes/${id}`);
+}
+
+/** 上一份／下一份：直接帶入列表頁的 query string（含 ?），後端依同一組條件排序 */
+export function fetchResumeNeighbors(
+  id: number,
+  search: string,
+): Promise<{ prev_id: number | null; next_id: number | null }> {
+  return apiRequest(`/resumes/${id}/neighbors${search}`);
+}
+
+/** 切到「原始信件」分頁時呼叫 */
+export function markResumeEmailsRead(id: number): Promise<void> {
+  return apiRequest<void>(`/resumes/${id}/emails/read`, { method: 'POST' });
+}
+
+export function addResumeNote(id: number, content: string): Promise<ResumeNote> {
+  return apiRequest<ResumeNote>(`/resumes/${id}/notes`, { method: 'POST', body: { content } });
+}
+
+/** 附件網址（需登入的下載 API，不是公開網址）；PDF 預設 inline 供 iframe 預覽 */
+export function attachmentUrl(resumeId: number, attachmentId: number, download = false): string {
+  return `/api/resumes/${resumeId}/attachments/${attachmentId}${download ? '?download=true' : ''}`;
+}

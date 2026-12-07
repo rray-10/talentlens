@@ -207,3 +207,35 @@ def list_resumes(
         for r in rows
     ]
     return ResumeListPage(items=items, total=total, page=page, page_size=page_size)
+
+
+def neighbor_ids(
+    conn: sqlite3.Connection,
+    user: CurrentUser,
+    resume_id: int,
+    filters: ResumeListFilters,
+    sort: str = DEFAULT_SORT,
+    order: str = DEFAULT_ORDER,
+) -> tuple[int | None, int | None]:
+    """依列表的篩選與排序，回傳這份履歷的上一份、下一份 id（可跨頁；到頭或到尾為 None）。
+
+    目前這份即使已不符合篩選條件（例如剛變更狀態），也放回同一個排序中定位，前後一筆照樣可用。
+    已封存的履歷不在 P03 列表中，回傳 (None, None)。
+    """
+    where_sql, params = _where(user, filters)
+    scope_sql, scope_params = scope_condition(user, "v")
+    rows = conn.execute(
+        f"""
+        SELECT v.id FROM v_resume_list v
+        WHERE ({where_sql}) OR (v.id = ? AND {scope_sql})
+        ORDER BY {_order_by(sort, order)}
+        """,
+        [*params, resume_id, *scope_params],
+    ).fetchall()
+    ids = [r["id"] for r in rows]
+    if resume_id not in ids:
+        return None, None
+    index = ids.index(resume_id)
+    prev_id = ids[index - 1] if index > 0 else None
+    next_id = ids[index + 1] if index + 1 < len(ids) else None
+    return prev_id, next_id

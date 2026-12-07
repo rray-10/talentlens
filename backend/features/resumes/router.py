@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend import db
 
-from . import repo
+from . import detail, repo
 from .current_user import CurrentUser, get_current_user
 from .status import StatusChangeError, change_status, manual_next_statuses
 
@@ -28,6 +30,19 @@ def _forbidden() -> HTTPException:
 def _require_editor(user: CurrentUser) -> None:
     # 用人主管全部唯讀
     if user.role not in ("admin", "recruiter"):
+        raise _forbidden()
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "找不到這份履歷"})
+
+
+def _check_access(conn, user: CurrentUser, resume_id: int) -> None:
+    """不存在 404；不在資料範圍 403（待確認事項 #7：照規格書回 403）。"""
+    access = repo.resume_access(conn, user, resume_id)
+    if access == "not_found":
+        raise _not_found()
+    if access == "forbidden":
         raise _forbidden()
 
 
@@ -60,9 +75,14 @@ def job_options(user: Annotated[CurrentUser, Depends(get_current_user)]) -> dict
         return {"items": repo.list_job_options(conn, user)}
 
 
-@router.get("")
-def list_resumes(
-    user: Annotated[CurrentUser, Depends(get_current_user)],
+@dataclass(frozen=True)
+class ListQuery:
+    filters: repo.ResumeListFilters
+    sort: str
+    order: str
+
+
+def list_query(
     q: Annotated[str | None, Query(max_length=100)] = None,
     job: str | None = None,
     source: str | None = None,
@@ -74,12 +94,8 @@ def list_resumes(
     parse_failed: bool = False,
     sort: str = repo.DEFAULT_SORT,
     order: str = repo.DEFAULT_ORDER,
-    page: Annotated[int, Query(ge=1)] = 1,
-) -> dict[str, object]:
-    """履歷列表（未封存）。資料範圍依角色由後端過濾；每頁 20 筆。
-
-    網址參數與前端 P03 的 query string 同名，首頁卡片與上一份／下一份都沿用同一組參數。
-    """
+) -> ListQuery:
+    """列表的篩選與排序參數（與前端 P03 的 query string 同名）；列表與上一份／下一份共用。"""
     keyword = q.strip() if q else None
     if source and source not in repo.SOURCES:
         raise _bad_request("INVALID_SOURCE", "來源管道不正確")
@@ -108,8 +124,23 @@ def list_resumes(
         exp_max=exp_max,
         parse_failed=parse_failed,
     )
+    return ListQuery(filters=filters, sort=sort, order=order)
+
+
+@router.get("")
+def list_resumes(
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    query: Annotated[ListQuery, Depends(list_query)],
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> dict[str, object]:
+    """履歷列表（未封存）。資料範圍依角色由後端過濾；每頁 20 筆。
+
+    網址參數與前端 P03 的 query string 同名，首頁卡片與上一份／下一份都沿用同一組參數。
+    """
     with closing(db.get_conn()) as conn:
-        result = repo.list_resumes(conn, user, filters, sort=sort, order=order, page=page)
+        result = repo.list_resumes(
+            conn, user, query.filters, sort=query.sort, order=query.order, page=page
+        )
     return {
         "items": result.items,
         "total": result.total,
@@ -136,11 +167,7 @@ def update_status(
     """HR 手動變更狀態（P04 下拉）。不合法回 400；已封存或同時被改回 409；manager 與範圍外回 403。"""
     _require_editor(user)
     with closing(db.get_conn()) as conn:
-        access = repo.resume_access(conn, user, resume_id)
-        if access == "not_found":
-            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "找不到這份履歷"})
-        if access == "forbidden":
-            raise _forbidden()
+        _check_access(conn, user, resume_id)
         try:
             new_status = change_status(conn, resume_id, body.status, operator_id=user.id)
         except StatusChangeError as err:
@@ -175,3 +202,96 @@ def batch_update_status(
                 failed.append({"id": resume_id, "code": err.code, "message": err.message})
         conn.commit()
     return {"succeeded": succeeded, "failed": failed}
+
+
+# ---------- P04 履歷詳情 ----------
+
+
+@router.get("/{resume_id}")
+def get_resume(
+    resume_id: int, user: Annotated[CurrentUser, Depends(get_current_user)]
+) -> dict[str, object]:
+    """詳情。同時把這份履歷標為已讀。無權 403、不存在 404。"""
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        result = detail.get_detail(conn, user, resume_id)
+        detail.mark_resume_read(conn, resume_id)
+        conn.commit()
+    return result
+
+
+@router.get("/{resume_id}/neighbors")
+def get_neighbors(
+    resume_id: int,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    query: Annotated[ListQuery, Depends(list_query)],
+) -> dict[str, object]:
+    """上一份／下一份：依網址上與列表相同的篩選與排序（可跨頁）。沒有條件時依預設列表順序。"""
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        prev_id, next_id = repo.neighbor_ids(
+            conn, user, resume_id, query.filters, sort=query.sort, order=query.order
+        )
+    return {"prev_id": prev_id, "next_id": next_id}
+
+
+@router.get("/{resume_id}/attachments/{attachment_id}")
+def download_attachment(
+    resume_id: int,
+    attachment_id: int,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    download: bool = False,
+) -> FileResponse:
+    """附件（需登入、需有權看這份履歷）。PDF 預設 inline 供 iframe 預覽；download=true 或 DOCX 一律下載。"""
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        row = detail.find_attachment(conn, resume_id, attachment_id)
+    path = detail.attachment_file(row["file_path"]) if row is not None else None
+    if row is None or path is None:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "找不到附件"})
+    is_pdf = str(row["file_name"]).lower().endswith(".pdf")
+    media_type = row["mime_type"] or (
+        "application/pdf"
+        if is_pdf
+        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=row["file_name"],
+        content_disposition_type="inline" if is_pdf and not download else "attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.post("/{resume_id}/emails/read", status_code=204)
+def read_emails(resume_id: int, user: Annotated[CurrentUser, Depends(get_current_user)]) -> None:
+    """切到「原始信件」分頁時呼叫：信件紀錄的「新」標記消失。"""
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        detail.mark_emails_read(conn, resume_id)
+        conn.commit()
+
+
+class NoteBody(BaseModel):
+    content: str
+
+
+@router.post("/{resume_id}/notes", status_code=201)
+def create_note(
+    resume_id: int,
+    body: NoteBody,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """新增備註（1–500 字，不可編輯或刪除）。用人主管 403。"""
+    _require_editor(user)
+    content = body.content.strip()
+    if not content:
+        raise _bad_request("NOTE_EMPTY", "備註不可空白")
+    if len(content) > detail.NOTE_MAX_LENGTH:
+        raise _bad_request("NOTE_TOO_LONG", f"備註最多 {detail.NOTE_MAX_LENGTH} 字")
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        note = detail.add_note(conn, resume_id, user.id, content)
+        conn.commit()
+    return note

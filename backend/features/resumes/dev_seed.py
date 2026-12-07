@@ -33,6 +33,124 @@ SCHOOLS = [("國立臺灣大學", "資訊工程系"), ("國立中央大學", "�
 DEGREES = ["學士", "碩士"]
 EXPERIENCE = [(0, "1年以下"), (1, "1~2年"), (3, "3~4年"), (5, "5~10年"), (10, "10年以上")]
 SKILLS = ["Java", "Spring Boot", "MySQL", "React", "TypeScript", "Figma", "Python", "Docker"]
+CITIES = ["台北市", "新北市", "桃園市", "台中市", "高雄市"]
+COMPANIES = ["○○科技", "△△資訊", "□□數位", "◇◇網路", "☆☆系統"]
+TITLES = ["後端工程師", "前端工程師", "UI 設計師", "軟體工程師", "資深工程師"]
+NOTES = ["技術背景符合，建議轉寄主管評估", "電話聯絡未接，明天再撥", "與前一筆為同一人，從其他平台再投一次", "期望待遇偏高，需再確認"]
+# 開發用附件放在 data/emails/ 底下（已在 .gitignore 排除，不會進版控）
+ATTACHMENT_DIR = "emails/dev-attachments"
+
+
+def _tiny_pdf(text: str) -> bytes:
+    """產生一頁只有一行英數文字的最小 PDF（只供附件預覽畫面測試）。"""
+    stream = f"BT /F1 24 Tf 72 720 Td ({text}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R"
+        b" /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+
+
+def _add_details(conn, rng: random.Random, resume_id: int, row: dict, received: datetime, parse_failed: bool) -> None:
+    """P04 詳情用的內容：解析欄位、工作經歷、語文、原始信件與追問、附件、備註。"""
+    received_text = received.strftime("%Y-%m-%d %H:%M:%S")
+    name = row["name"] or "應徵者"
+    if not parse_failed:
+        conn.execute(
+            """UPDATE resumes SET phone = ?, residence = ?, employment_status = ?, work_type = ?,
+                   expected_salary = ?, available_date = ?, desired_location = ?, contact_time = ?,
+                   graduation_year = ?, platform_title = ?, applied_at = ?, platform_code = ?,
+                   driving_license = ?, links = ?, cover_letter = ?, autobiography = ?
+               WHERE id = ?""",
+            (
+                f"09{rng.randint(10000000, 99999999)}",
+                rng.choice(CITIES),
+                rng.choice(["仍在職", "待業中"]),
+                "全職",
+                rng.choice(["面議", "月薪 50,000 元以上", "月薪 65,000 元以上"]),
+                rng.choice(["一個月內", "兩週內", "隨時"]),
+                rng.choice(CITIES),
+                "平日 18:00 後",
+                rng.randint(2010, 2024),
+                "全職-" + rng.choice(TITLES) + "｜" + rng.choice(CITIES),
+                (received - timedelta(minutes=7)).strftime("%Y-%m-%d %H:%M:%S"),
+                f"{row['source'][0]}-{rng.randint(1000000, 9999999)}",
+                rng.choice([None, "普通小型車"]),
+                rng.choice([None, f"github.com/dev{resume_id}", f"https://portfolio.example.com/{resume_id}"]),
+                "您好，我對貴公司的職缺很有興趣，具備相關經驗，希望有機會面談。",
+                "我畢業後投入軟體開發。\n曾參與多個專案，負責需求分析與實作。\n喜歡與團隊合作解決問題。\n"
+                "近年專注在系統效能與可維護性。\n期望能在貴公司持續成長。",
+                resume_id,
+            ),
+        )
+        for index in range(rng.randint(1, 3)):
+            current = index == 0 and rng.random() < 0.6
+            start_year = 2024 - index * 3
+            conn.execute(
+                "INSERT INTO work_experiences (resume_id, company, title, start_month, end_month, is_current,"
+                " industry, company_size, description) VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    resume_id, rng.choice(COMPANIES), rng.choice(TITLES), f"{start_year - 2}-03",
+                    None if current else f"{start_year}-02", int(current), "軟體及網路相關業",
+                    rng.choice(["30~100人", "100~500人", "500人以上"]), "負責系統開發與維護。",
+                ),
+            )
+        conn.execute(
+            "INSERT INTO resume_languages (resume_id, language, listening, speaking, reading, writing)"
+            " VALUES (?, '英文', '中等', '中等', '精通', '中等')",
+            (resume_id,),
+        )
+
+    # 原始應徵信；解析失敗的信本文雜亂
+    body = (
+        "（信件格式無法辨識）\n=?UTF-8?B?5bGl5q23?= ……"
+        if parse_failed
+        else f"您好，我是{name}，應徵貴公司職缺，履歷如附件。\n\n聯絡方式請見履歷，謝謝。"
+    )
+    cur = conn.execute(
+        "INSERT INTO emails (resume_id, kind, message_id, subject, sender, body_text, received_at, is_read)"
+        " VALUES (?, '應徵', ?, ?, ?, ?, ?, 1)",
+        (resume_id, f"<dev-{resume_id}@example.com>", f"應徵－{name}", row["email"] or "unknown@example.com",
+         body, received_text),
+    )
+    email_id = cur.lastrowid
+    if not parse_failed and rng.random() < 0.25:
+        file_name = f"{name}_履歷.pdf"
+        relative = f"{ATTACHMENT_DIR}/resume-{resume_id}.pdf"
+        target = db.ROOT / "data" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(_tiny_pdf(f"Dev resume #{resume_id}"))
+        conn.execute(
+            "INSERT INTO attachments (email_id, file_name, file_path, mime_type, file_size) VALUES (?,?,?,?,?)",
+            (email_id, file_name, relative, "application/pdf", target.stat().st_size),
+        )
+    if rng.random() < 0.15:
+        # 追問信：觸發器會把履歷改回未讀
+        conn.execute(
+            "INSERT INTO emails (resume_id, kind, message_id, subject, sender, body_text, received_at)"
+            " VALUES (?, '追問', ?, ?, ?, ?, ?)",
+            (resume_id, f"<dev-{resume_id}-re@example.com>", f"Re: 應徵－{name}", row["email"] or "unknown@example.com",
+             "您好，想詢問目前的審核進度，謝謝。", (received + timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    if not parse_failed and rng.random() < 0.3:
+        conn.execute(
+            "INSERT INTO notes (resume_id, author_id, content, created_at) VALUES (?, 2, ?, ?)",
+            (resume_id, rng.choice(NOTES), (received + timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")),
+        )
 
 
 def seed(count: int) -> None:
@@ -86,6 +204,7 @@ def seed(count: int) -> None:
             cols = ", ".join(row)
             cur = conn.execute(f"INSERT INTO resumes ({cols}) VALUES ({', '.join('?' for _ in row)})", list(row.values()))
             resume_id = cur.lastrowid
+            _add_details(conn, rng, resume_id, row, received, parse_failed)
             if not parse_failed:
                 conn.executemany(
                     "INSERT INTO resume_skills (resume_id, skill) VALUES (?, ?)",
