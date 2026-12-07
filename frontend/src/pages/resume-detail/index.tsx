@@ -94,8 +94,8 @@ function ResumeDetailContent({ id }: { id: number }) {
 
   const detail = detailQuery.data;
   const archived = detail.resume.archived_at !== null;
-  // 從 P05 已封存進來的履歷回到 /archived；其餘帶原條件回列表
-  const backTo = archived ? '/archived' : `/resumes${search}`;
+  // 已封存的履歷回 P05 /archived；用人主管沒有 P05 權限，一律帶原條件回列表
+  const backTo = archived && detail.can_edit ? '/archived' : `/resumes${search}`;
   const prevId = neighborsQuery.data?.prev_id ?? null;
   const nextId = neighborsQuery.data?.next_id ?? null;
 

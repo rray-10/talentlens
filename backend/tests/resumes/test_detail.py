@@ -356,3 +356,50 @@ def test_note_counts_characters_not_bytes(client: TestClient, add_resume: Resume
     rid = add_resume()
     assert post_note(client, rid, "😀" * 500).status_code == 201
     assert post_note(client, rid, "😀" * 501).json()["code"] == "NOTE_TOO_LONG"
+
+
+# ---------- 用人主管：只看轉寄給自己的，全部唯讀 ----------
+
+
+def test_manager_scope_across_detail_apis(
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, forward, data_dir: Path
+) -> None:
+    newest = add_resume(status="已轉寄主管", received_at="2026-12-03 09:00:00")
+    middle = add_resume(status="已轉寄主管", received_at="2026-12-02 09:00:00", job_id=JOB_B)
+    oldest = add_resume(status="面試中", received_at="2026-12-01 09:00:00")
+    failed = add_resume(status="待篩選", received_at="2026-12-01 08:00:00")
+    forward(newest, MANAGER_A)
+    forward(middle, MANAGER_B)  # 轉給別的主管
+    forward(oldest, MANAGER_A)
+    forward(failed, MANAGER_A, "失敗")  # 寄送失敗不算
+
+    # 上一份／下一份只在自己看得到的範圍裡移動，跳過轉給別人的
+    assert neighbors(client, newest, MANAGER_A) == (None, oldest)
+    assert neighbors(client, oldest, MANAGER_A) == (newest, None)
+    for rid in (middle, failed):
+        assert get(client, rid, MANAGER_A).status_code == 403
+        assert client.get(f"/api/resumes/{rid}/neighbors", headers=as_user(MANAGER_A)).status_code == 403
+
+    # 附件：自己的可以預覽，別人的 403
+    (data_dir / "attachments" / "cv.pdf").write_bytes(b"%PDF")
+    mine = add_attachment(conn, add_email(conn, newest), "cv.pdf", "attachments/cv.pdf")
+    theirs = add_attachment(conn, add_email(conn, middle, message_id="m2"), "cv.pdf", "attachments/cv.pdf")
+    assert client.get(f"/api/resumes/{newest}/attachments/{mine}", headers=as_user(MANAGER_A)).status_code == 200
+    assert client.get(f"/api/resumes/{middle}/attachments/{theirs}", headers=as_user(MANAGER_A)).status_code == 403
+
+    # 標記信件已讀不算修改，主管可以；但不能碰別人的
+    assert client.post(f"/api/resumes/{newest}/emails/read", headers=as_user(MANAGER_A)).status_code == 204
+    assert client.post(f"/api/resumes/{middle}/emails/read", headers=as_user(MANAGER_A)).status_code == 403
+
+
+def test_manager_cannot_write_even_own_resume(client: TestClient, add_resume: ResumeFactory, forward) -> None:
+    rid = add_resume(status="已轉寄主管")
+    forward(rid, MANAGER_A)
+    headers = as_user(MANAGER_A)
+    writes = [
+        client.patch(f"/api/resumes/{rid}/status", json={"status": "面試中"}, headers=headers),
+        client.post("/api/resumes/batch-status", json={"ids": [rid], "status": "面試中"}, headers=headers),
+        client.post(f"/api/resumes/{rid}/notes", json={"content": "留言"}, headers=headers),
+    ]
+    assert [res.status_code for res in writes] == [403, 403, 403]
+    assert get(client, rid).json()["resume"]["status"] == "已轉寄主管"
