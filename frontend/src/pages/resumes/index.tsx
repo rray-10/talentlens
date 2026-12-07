@@ -35,7 +35,8 @@ function batchResultText(result: BatchStatusResponse, status: ResumeStatus): str
     reasons.set(item.message, (reasons.get(item.message) ?? 0) + 1);
   }
   const detail = [...reasons].map(([reason, count]) => `${reason}（${count} 筆）`).join('、');
-  return `${success}；失敗 ${result.failed.length} 筆：${detail}`;
+  const failure = `失敗 ${result.failed.length} 筆：${detail}`;
+  return result.succeeded.length === 0 ? `變更失敗。${failure}` : `${success}；${failure}`;
 }
 
 export function ResumesPage() {
@@ -149,6 +150,8 @@ export function ResumesPage() {
               const text = batchResultText(result, status);
               if (result.failed.length === 0) {
                 void messageApi.success(text);
+              } else if (result.succeeded.length === 0) {
+                void messageApi.error(text, 8);
               } else {
                 void messageApi.warning(text, 8);
               }

@@ -349,3 +349,10 @@ def test_note_permissions(client: TestClient, add_resume: ResumeFactory, forward
     assert post_note(client, rid, "主管想留言", MANAGER_A).status_code == 403
     assert post_note(client, other, "別人的", RECRUITER_A).status_code == 403
     assert post_note(client, 999, "不存在").status_code == 404
+
+
+def test_note_counts_characters_not_bytes(client: TestClient, add_resume: ResumeFactory) -> None:
+    # 前端以 code point 計數，與後端 len() 一致：500 個 emoji 可送出、501 個不行
+    rid = add_resume()
+    assert post_note(client, rid, "😀" * 500).status_code == 201
+    assert post_note(client, rid, "😀" * 501).json()["code"] == "NOTE_TOO_LONG"

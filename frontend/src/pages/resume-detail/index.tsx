@@ -10,6 +10,7 @@ import {
   fetchResumeDetail,
   fetchResumeNeighbors,
   markResumeEmailsRead,
+  type ResumeDetail,
 } from '../../api/resumes';
 import { ErrorPanel } from '../../components/ErrorPanel';
 import { LoadingBlock } from '../../components/LoadingBlock';
@@ -152,7 +153,17 @@ function ResumeDetailContent({ id }: { id: number }) {
         </Card>
         {detail.notes !== null ? (
           <Card title="備註" size="small">
-            <NotesPanel resumeId={id} notes={detail.notes} onAdded={reload} />
+            <NotesPanel
+              resumeId={id}
+              notes={detail.notes}
+              onAdded={(note) => {
+                // 新備註立刻出現在最上方，再背景重新載入
+                queryClient.setQueryData<ResumeDetail>(['resumes', 'detail', id], (old) =>
+                  old === undefined || old.notes === null ? old : { ...old, notes: [note, ...old.notes] },
+                );
+                reload();
+              }}
+            />
           </Card>
         ) : null}
         <Card title="紀錄" size="small">

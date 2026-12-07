@@ -8,23 +8,28 @@ import { formatDateTime } from '../../lib/format';
 
 export const NOTE_MAX_LENGTH = 500;
 
+/** 依字元（code point）計算，與後端 Python len() 一致；emoji 算 1 字 */
+function noteLength(text: string): number {
+  return [...text.trim()].length;
+}
+
 export interface NotesPanelProps {
   resumeId: number;
   notes: ResumeNote[];
-  /** 新增成功後呼叫（頁面重新載入詳情） */
-  onAdded: () => void;
+  /** 新增成功後呼叫，帶回新備註（頁面把它放到列表最上方再重新載入） */
+  onAdded: (note: ResumeNote) => void;
 }
 
 export function NotesPanel({ resumeId, notes, onAdded }: NotesPanelProps) {
   const [text, setText] = useState('');
-  const length = text.trim().length;
+  const length = noteLength(text);
   const invalid = length === 0 || length > NOTE_MAX_LENGTH;
 
   const mutation = useMutation({
     mutationFn: (content: string) => addResumeNote(resumeId, content),
-    onSuccess: () => {
+    onSuccess: (note) => {
       setText('');
-      onAdded();
+      onAdded(note);
     },
   });
 
@@ -59,7 +64,13 @@ export function NotesPanel({ resumeId, notes, onAdded }: NotesPanelProps) {
           placeholder="新增備註（最多 500 字）"
           aria-label="新增備註"
           status={length > NOTE_MAX_LENGTH ? 'error' : undefined}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            // 失敗時保留文字與錯誤；使用者開始修改後清掉舊的錯誤訊息
+            if (mutation.isError) {
+              mutation.reset();
+            }
+          }}
         />
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
           <Typography.Text type="danger">{errorText}</Typography.Text>
