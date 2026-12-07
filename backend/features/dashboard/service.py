@@ -1,0 +1,309 @@
+"""首頁統計（US-14）與週報統計（US-15）的查詢。
+
+規則（依已確認的決定）：
+- 「收到的履歷」不含非應徵信與重複投遞（duplicate_of 有值者）。去重規則尚未由收信同學定義，目前只讀欄位。
+- 即時卡片只計「未封存」的履歷。
+- 漏斗以「所選期間收到的履歷」為同一批，封存與否都照算；只看每筆曾經到達的最高階段。
+- 管理員看全部（含未分類）；招募專員只看自己負責職缺。用人主管不能看統計。
+- 所有時間用台北時間。資料庫結構不變，只做查詢。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Optional, Sequence
+
+TAIPEI = timezone(timedelta(hours=8))
+MAX_PERIOD_DAYS = 366  # 「最長一年」
+
+# 收到的履歷：排除重複投遞與非應徵信（封存與否都算）
+RECEIVED_BASE = "r.duplicate_of IS NULL AND COALESCE(r.archive_reason, '') <> '非應徵信'"
+# 即時卡片：未封存、非重複
+LIVE_BASE = "r.archived_at IS NULL AND r.duplicate_of IS NULL"
+
+
+class StatsError(Exception):
+    """可直接顯示給使用者的錯誤。"""
+
+
+def taipei_today() -> date:
+    return datetime.now(TAIPEI).date()
+
+
+@dataclass(frozen=True)
+class Period:
+    start: date  # 含
+    end: date  # 含
+
+    def __post_init__(self) -> None:
+        if self.end < self.start:
+            raise StatsError("迄日不可早於起日")
+        if (self.end - self.start).days + 1 > MAX_PERIOD_DAYS:
+            raise StatsError("日期區間最長一年")
+
+    @property
+    def lo(self) -> str:
+        """台北時間文字的下界（含）。"""
+        return f"{self.start.isoformat()} 00:00:00"
+
+    @property
+    def hi(self) -> str:
+        """台北時間文字的上界（不含），即迄日的隔天 00:00。"""
+        return f"{(self.end + timedelta(days=1)).isoformat()} 00:00:00"
+
+    def previous(self) -> "Period":
+        """緊接在本區間之前、長度相同的區間。"""
+        length = (self.end - self.start).days + 1
+        prev_end = self.start - timedelta(days=1)
+        return Period(prev_end - timedelta(days=length - 1), prev_end)
+
+
+def _scope(conn: sqlite3.Connection, user_id: int) -> tuple[str, tuple]:
+    """回傳權限條件（後端強制套用，前端隱藏只是體驗）。"""
+    row = conn.execute(
+        "SELECT role, is_active FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    if row is None or not row["is_active"]:
+        raise StatsError("操作者不存在或已停用")
+    if row["role"] == "admin":
+        return "", ()
+    if row["role"] == "recruiter":
+        return (
+            " AND r.job_id IN (SELECT id FROM jobs WHERE recruiter_id = ?)",
+            (user_id,),
+        )
+    raise StatsError("用人主管不能查看統計")
+
+
+def _job_filter(job_ids: Optional[Sequence[int]]) -> tuple[str, tuple]:
+    """職缺篩選。None 或空清單 = 全部職缺。"""
+    if not job_ids:
+        return "", ()
+    marks = ",".join("?" for _ in job_ids)
+    return f" AND r.job_id IN ({marks})", tuple(job_ids)
+
+
+def _rate(numerator: int, denominator: int) -> Optional[float]:
+    """分母為 0 時回傳 None，畫面顯示「—」。"""
+    if denominator == 0:
+        return None
+    return numerator / denominator
+
+
+# ---------------------------------------------------------------------------
+# 首頁四張即時卡片（不受週報日期與職缺篩選影響，只受權限影響）
+# ---------------------------------------------------------------------------
+def cards(conn: sqlite3.Connection, user_id: int, today: date) -> dict:
+    scope, sp = _scope(conn, user_id)
+    base = f"{LIVE_BASE}{scope}"
+
+    def count(extra: str, params: tuple) -> int:
+        return conn.execute(
+            f"SELECT COUNT(*) FROM resumes r WHERE {base} AND {extra}",
+            sp + params,
+        ).fetchone()[0]
+
+    today_lo = f"{today.isoformat()} 00:00:00"
+    today_hi = f"{(today + timedelta(days=1)).isoformat()} 00:00:00"
+    return {
+        "pending": count("r.status = '待篩選'", ()),
+        "today_new": count("r.received_at >= ? AND r.received_at < ?", (today_lo, today_hi)),
+        "parse_failed": count("r.parse_failed = 1", ()),
+        "waiting_result": count("r.status = '已轉寄主管'", ()),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 近四週每週收件數（週一至週日；本週標示 current）
+# ---------------------------------------------------------------------------
+def weekly_trend(
+    conn: sqlite3.Connection,
+    user_id: int,
+    today: date,
+    job_ids: Optional[Sequence[int]] = None,
+) -> list[dict]:
+    scope, sp = _scope(conn, user_id)
+    jobs_sql, jp = _job_filter(job_ids)
+    monday = today - timedelta(days=today.weekday())
+    weeks = []
+    for back in (3, 2, 1, 0):
+        start = monday - timedelta(weeks=back)
+        period = Period(start, start + timedelta(days=6))
+        count = conn.execute(
+            f"""SELECT COUNT(*) FROM resumes r
+                WHERE {RECEIVED_BASE}{scope}{jobs_sql}
+                  AND r.received_at >= ? AND r.received_at < ?""",
+            sp + jp + (period.lo, period.hi),
+        ).fetchone()[0]
+        weeks.append(
+            {
+                "start": period.start.isoformat(),
+                "end": period.end.isoformat(),
+                "count": count,
+                "current": back == 0,
+            }
+        )
+    return weeks
+
+
+# ---------------------------------------------------------------------------
+# 週報：摘要、前期比較、封存原因、各狀態、各職缺
+# ---------------------------------------------------------------------------
+def _summary(
+    conn: sqlite3.Connection,
+    user_id: int,
+    period: Period,
+    job_ids: Optional[Sequence[int]],
+) -> dict:
+    scope, sp = _scope(conn, user_id)
+    jobs_sql, jp = _job_filter(job_ids)
+    where = f"{RECEIVED_BASE}{scope}{jobs_sql}"
+    received = conn.execute(
+        f"SELECT COUNT(*) FROM resumes r WHERE {where} AND r.received_at >= ? AND r.received_at < ?",
+        sp + jp + (period.lo, period.hi),
+    ).fetchone()[0]
+    parse_failed = conn.execute(
+        f"""SELECT COUNT(*) FROM resumes r WHERE {where} AND r.parse_failed = 1
+            AND r.received_at >= ? AND r.received_at < ?""",
+        sp + jp + (period.lo, period.hi),
+    ).fetchone()[0]
+    # 成功轉寄履歷數：依履歷去重，計算期間內成功寄出的
+    forwarded = conn.execute(
+        f"""SELECT COUNT(DISTINCT f.resume_id) FROM forwards f
+            JOIN resumes r ON r.id = f.resume_id
+            WHERE f.result = '成功' AND f.sent_at >= ? AND f.sent_at < ?
+              AND {where}""",
+        (period.lo, period.hi) + sp + jp,
+    ).fetchone()[0]
+    archived = conn.execute(
+        f"""SELECT COUNT(*) FROM resumes r WHERE {where} AND r.archived_at IS NOT NULL
+            AND r.archived_at >= ? AND r.archived_at < ?""",
+        sp + jp + (period.lo, period.hi),
+    ).fetchone()[0]
+    return {
+        "received": received,
+        "parse_failed": parse_failed,
+        "forwarded": forwarded,
+        "archived": archived,
+    }
+
+
+def _archive_reasons(
+    conn: sqlite3.Connection,
+    user_id: int,
+    period: Period,
+    job_ids: Optional[Sequence[int]],
+) -> list[dict]:
+    scope, sp = _scope(conn, user_id)
+    jobs_sql, jp = _job_filter(job_ids)
+    rows = conn.execute(
+        f"""SELECT r.archive_reason AS label, COUNT(*) AS n FROM resumes r
+            WHERE {RECEIVED_BASE}{scope}{jobs_sql}
+              AND r.archived_at IS NOT NULL AND r.archived_at >= ? AND r.archived_at < ?
+            GROUP BY r.archive_reason ORDER BY n DESC""",
+        sp + jp + (period.lo, period.hi),
+    ).fetchall()
+    return [{"label": r["label"], "count": r["n"]} for r in rows]
+
+
+def _status_counts(
+    conn: sqlite3.Connection,
+    user_id: int,
+    period: Period,
+    job_ids: Optional[Sequence[int]],
+) -> list[dict]:
+    """各狀態人數：期間內收到的履歷，依「目前」狀態分組。"""
+    scope, sp = _scope(conn, user_id)
+    jobs_sql, jp = _job_filter(job_ids)
+    rows = conn.execute(
+        f"""SELECT r.status AS label, COUNT(*) AS n FROM resumes r
+            WHERE {RECEIVED_BASE}{scope}{jobs_sql}
+              AND r.received_at >= ? AND r.received_at < ?
+            GROUP BY r.status""",
+        sp + jp + (period.lo, period.hi),
+    ).fetchall()
+    return [{"label": r["label"], "count": r["n"]} for r in rows]
+
+
+def funnel(
+    conn: sqlite3.Connection,
+    user_id: int,
+    period: Period,
+    job_ids: Optional[Sequence[int]] = None,
+) -> dict:
+    """漏斗：所選期間收到的履歷為同一批，計算每批曾到達的最高階段。
+
+    回傳總計與每個職缺的列。轉換率由「合併後的人數」相除得出，不平均百分比。
+    """
+    scope, sp = _scope(conn, user_id)
+    jobs_sql, jp = _job_filter(job_ids)
+    cohort_where = f"{RECEIVED_BASE}{scope}{jobs_sql} AND r.received_at >= ? AND r.received_at < ?"
+    cohort_params = sp + jp + (period.lo, period.hi)
+    rows = conn.execute(
+        f"""SELECT r.job_id AS job_id, COUNT(*) AS received,
+              SUM(EXISTS (SELECT 1 FROM forwards f
+                          WHERE f.resume_id = r.id AND f.result = '成功' AND f.sent_at < ?)) AS forwarded,
+              SUM(EXISTS (SELECT 1 FROM status_history h
+                          WHERE h.resume_id = r.id AND h.new_status = '面試中' AND h.changed_at < ?)) AS interview,
+              SUM(EXISTS (SELECT 1 FROM status_history h
+                          WHERE h.resume_id = r.id AND h.new_status = '已錄取' AND h.changed_at < ?)) AS hired
+            FROM resumes r
+            WHERE {cohort_where}
+            GROUP BY r.job_id""",
+        (period.hi, period.hi, period.hi) + cohort_params,
+    ).fetchall()
+
+    titles = {
+        r["id"]: r["title"]
+        for r in conn.execute("SELECT id, title FROM jobs").fetchall()
+    }
+    by_job = []
+    totals = {"received": 0, "forwarded": 0, "interview": 0, "hired": 0}
+    for r in rows:
+        counts = {
+            "received": r["received"],
+            "forwarded": r["forwarded"] or 0,
+            "interview": r["interview"] or 0,
+            "hired": r["hired"] or 0,
+        }
+        for key in totals:
+            totals[key] += counts[key]
+        by_job.append(
+            {
+                "job_id": r["job_id"],
+                "title": titles.get(r["job_id"], "未分類") if r["job_id"] is not None else "未分類",
+                **counts,
+                "rates": _stage_rates(counts),
+            }
+        )
+    by_job.sort(key=lambda row: -row["received"])
+    return {"total": {**totals, "rates": _stage_rates(totals)}, "by_job": by_job}
+
+
+def _stage_rates(c: dict) -> dict:
+    return {
+        "forwarded": _rate(c["forwarded"], c["received"]),
+        "interview": _rate(c["interview"], c["forwarded"]),
+        "hired": _rate(c["hired"], c["interview"]),
+    }
+
+
+def report(
+    conn: sqlite3.Connection,
+    user_id: int,
+    period: Period,
+    job_ids: Optional[Sequence[int]] = None,
+) -> dict:
+    """週報完整資料：畫面與 PDF 都用這一份。"""
+    prev = period.previous()
+    return {
+        "period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
+        "previous_period": {"start": prev.start.isoformat(), "end": prev.end.isoformat()},
+        "summary": _summary(conn, user_id, period, job_ids),
+        "previous_summary": _summary(conn, user_id, prev, job_ids),
+        "archive_reasons": _archive_reasons(conn, user_id, period, job_ids),
+        "status_counts": _status_counts(conn, user_id, period, job_ids),
+        "funnel": funnel(conn, user_id, period, job_ids),
+    }
