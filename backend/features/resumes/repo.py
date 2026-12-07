@@ -114,6 +114,34 @@ def _order_by(sort: str, order: str) -> str:
     return f"({column}) IS NULL, {column} {direction}, v.id {direction}"
 
 
+def list_job_options(conn: sqlite3.Connection, user: CurrentUser) -> list[dict[str, object]]:
+    """篩選列「應徵職缺」的選項：目前使用者看得到的職缺。id 為 None 代表「未分類」。
+
+    - admin：全部職缺，最後加「未分類」
+    - recruiter：自己負責的職缺
+    - manager：轉寄給自己的履歷涉及的職缺
+    """
+    if user.role == "admin":
+        rows = conn.execute("SELECT id, title FROM jobs ORDER BY title").fetchall()
+        return [{"id": r["id"], "title": r["title"]} for r in rows] + [{"id": None, "title": "未分類"}]
+    if user.role == "recruiter":
+        rows = conn.execute(
+            "SELECT id, title FROM jobs WHERE recruiter_id = ? ORDER BY title", (user.id,)
+        ).fetchall()
+        return [{"id": r["id"], "title": r["title"]} for r in rows]
+    scope_sql, params = scope_condition(user, "v")
+    rows = conn.execute(
+        f"""
+        SELECT DISTINCT v.job_id AS id, v.job_title AS title
+        FROM v_resume_base v
+        WHERE {scope_sql} AND v.job_id IS NOT NULL
+        ORDER BY v.job_title
+        """,
+        params,
+    ).fetchall()
+    return [{"id": r["id"], "title": r["title"]} for r in rows]
+
+
 def list_resumes(
     conn: sqlite3.Connection,
     user: CurrentUser,

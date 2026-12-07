@@ -38,6 +38,16 @@ def _parse_job(value: str | None) -> int | str | None:
     raise _bad_request("INVALID_JOB", "應徵職缺參數不正確")
 
 
+@router.get("/job-options")
+def job_options(user: Annotated[CurrentUser, Depends(get_current_user)]) -> dict[str, object]:
+    """篩選列「應徵職缺」的選項（依角色）。id 為 null 代表「未分類」，只有 admin 會有。
+
+    注意：此路由要寫在 /{resume_id} 之前，否則會被當成履歷 id。
+    """
+    with closing(db.get_conn()) as conn:
+        return {"items": repo.list_job_options(conn, user)}
+
+
 @router.get("")
 def list_resumes(
     user: Annotated[CurrentUser, Depends(get_current_user)],

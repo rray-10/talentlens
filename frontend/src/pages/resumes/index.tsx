@@ -3,10 +3,12 @@ import { useEffect, useRef } from 'react';
 import { Button, Typography } from 'antd';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { fetchResumeList } from '../../api/resumes';
+import { fetchJobOptions, fetchResumeList } from '../../api/resumes';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorPanel } from '../../components/ErrorPanel';
 import { PageHeader } from '../../components/PageHeader';
+import { ResumeFilterBar } from '../../features/resumes/ResumeFilterBar';
+import { ResumeSearchBar } from '../../features/resumes/ResumeSearchBar';
 import { ResumeTable } from '../../features/resumes/ResumeTable';
 import {
   DEFAULT_ORDER,
@@ -27,6 +29,11 @@ export function ResumesPage() {
     queryKey: ['resumes', 'list', params],
     queryFn: () => fetchResumeList(params),
     placeholderData: keepPreviousData,
+  });
+
+  const jobOptions = useQuery({
+    queryKey: ['resumes', 'job-options'],
+    queryFn: fetchJobOptions,
   });
 
   // 網址頁碼超出範圍時，後端回最後一頁；把網址改成實際頁碼
@@ -79,6 +86,16 @@ export function ResumesPage() {
       <PageHeader
         title="履歷"
         extra={data !== undefined ? <Typography.Text type="secondary">共 {total} 筆</Typography.Text> : null}
+      />
+      <div style={{ marginBottom: 12, maxWidth: 480 }}>
+        <ResumeSearchBar value={values.q} onSearch={(q) => setValues({ q })} />
+      </div>
+      <ResumeFilterBar
+        values={values}
+        setValues={setValues}
+        clearFilters={clearFilters}
+        jobOptions={jobOptions.data?.items ?? []}
+        jobOptionsLoading={jobOptions.isPending}
       />
       <div ref={tableTopRef}>{content}</div>
     </>

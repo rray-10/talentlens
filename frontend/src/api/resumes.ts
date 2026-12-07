@@ -78,6 +78,16 @@ export function toSearchParams(params: ResumeListParams): URLSearchParams {
   return search;
 }
 
+/** 篩選列「應徵職缺」的選項；id 為 null 代表「未分類」（只有 admin 會有） */
+export interface JobOption {
+  id: number | null;
+  title: string;
+}
+
+export function fetchJobOptions(): Promise<{ items: JobOption[] }> {
+  return apiRequest<{ items: JobOption[] }>('/resumes/job-options');
+}
+
 export function fetchResumeList(params: ResumeListParams): Promise<ResumeListResponse> {
   const query = toSearchParams(params).toString();
   return apiRequest<ResumeListResponse>(`/resumes${query === '' ? '' : `?${query}`}`);
