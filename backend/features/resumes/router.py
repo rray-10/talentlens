@@ -6,17 +6,29 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from backend import db
 
 from . import repo
 from .current_user import CurrentUser, get_current_user
+from .status import StatusChangeError, change_status, manual_next_statuses
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
 
 
 def _bad_request(code: str, message: str) -> HTTPException:
     return HTTPException(status_code=400, detail={"code": code, "message": message})
+
+
+def _forbidden() -> HTTPException:
+    return HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": "你沒有權限執行此操作"})
+
+
+def _require_editor(user: CurrentUser) -> None:
+    # 用人主管全部唯讀
+    if user.role not in ("admin", "recruiter"):
+        raise _forbidden()
 
 
 def _parse_date(value: str | None, label: str) -> str | None:
@@ -104,3 +116,62 @@ def list_resumes(
         "page": result.page,
         "page_size": result.page_size,
     }
+
+
+class StatusChangeBody(BaseModel):
+    status: str
+
+
+class BatchStatusBody(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+    status: str
+
+
+@router.patch("/{resume_id}/status")
+def update_status(
+    resume_id: int,
+    body: StatusChangeBody,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """HR 手動變更狀態（P04 下拉）。不合法回 400；已封存或同時被改回 409；manager 與範圍外回 403。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        access = repo.resume_access(conn, user, resume_id)
+        if access == "not_found":
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "找不到這份履歷"})
+        if access == "forbidden":
+            raise _forbidden()
+        try:
+            new_status = change_status(conn, resume_id, body.status, operator_id=user.id)
+        except StatusChangeError as err:
+            conn.rollback()
+            raise HTTPException(
+                status_code=err.http_status, detail={"code": err.code, "message": err.message}
+            ) from None
+        conn.commit()
+    return {"id": resume_id, "status": new_status, "next_statuses": manual_next_statuses(new_status)}
+
+
+@router.post("/batch-status")
+def batch_update_status(
+    body: BatchStatusBody,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """P03 批次變更狀態。逐筆處理，部分失敗不影響其他筆；回傳成功的 id 與失敗原因。"""
+    _require_editor(user)
+    succeeded: list[int] = []
+    failed: list[dict[str, object]] = []
+    with closing(db.get_conn()) as conn:
+        for resume_id in dict.fromkeys(body.ids):  # 去除重複、保留順序
+            access = repo.resume_access(conn, user, resume_id)
+            if access != "ok":
+                # 不區分「不存在」與「無權限」，避免透露別人職缺的履歷編號
+                failed.append({"id": resume_id, "code": "NOT_FOUND", "message": "找不到這份履歷或沒有權限"})
+                continue
+            try:
+                change_status(conn, resume_id, body.status, operator_id=user.id)
+                succeeded.append(resume_id)
+            except StatusChangeError as err:
+                failed.append({"id": resume_id, "code": err.code, "message": err.message})
+        conn.commit()
+    return {"succeeded": succeeded, "failed": failed}

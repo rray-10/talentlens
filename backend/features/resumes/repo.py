@@ -114,6 +114,17 @@ def _order_by(sort: str, order: str) -> str:
     return f"({column}) IS NULL, {column} {direction}, v.id {direction}"
 
 
+def resume_access(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> str:
+    """這位使用者能不能看這份履歷（含已封存）：'ok'、'not_found'（不存在）或 'forbidden'（不在資料範圍）。"""
+    if conn.execute("SELECT 1 FROM resumes WHERE id = ?", (resume_id,)).fetchone() is None:
+        return "not_found"
+    scope_sql, params = scope_condition(user, "v")
+    visible = conn.execute(
+        f"SELECT 1 FROM v_resume_base v WHERE v.id = ? AND {scope_sql}", [resume_id, *params]
+    ).fetchone()
+    return "ok" if visible is not None else "forbidden"
+
+
 def list_job_options(conn: sqlite3.Connection, user: CurrentUser) -> list[dict[str, object]]:
     """篩選列「應徵職缺」的選項：目前使用者看得到的職缺。id 為 None 代表「未分類」。
 

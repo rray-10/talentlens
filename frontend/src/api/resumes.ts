@@ -78,6 +78,37 @@ export function toSearchParams(params: ResumeListParams): URLSearchParams {
   return search;
 }
 
+export interface StatusChangeResponse {
+  id: number;
+  status: ResumeStatus;
+  /** 變更後手動可選的下一個狀態 */
+  next_statuses: ResumeStatus[];
+}
+
+/** HR 手動變更狀態（P04）。不合法 400、已封存 409、無權限 403，皆拋出 ApiError */
+export function changeResumeStatus(id: number, status: ResumeStatus): Promise<StatusChangeResponse> {
+  return apiRequest<StatusChangeResponse>(`/resumes/${id}/status`, {
+    method: 'PATCH',
+    body: { status },
+  });
+}
+
+export interface BatchStatusResponse {
+  succeeded: number[];
+  failed: { id: number; code: string; message: string }[];
+}
+
+/** 批次變更狀態（P03）。部分失敗不拋錯，失敗的筆數與原因在 failed */
+export function batchChangeResumeStatus(
+  ids: number[],
+  status: ResumeStatus,
+): Promise<BatchStatusResponse> {
+  return apiRequest<BatchStatusResponse>('/resumes/batch-status', {
+    method: 'POST',
+    body: { ids, status },
+  });
+}
+
 /** 篩選列「應徵職缺」的選項；id 為 null 代表「未分類」（只有 admin 會有） */
 export interface JobOption {
   id: number | null;
