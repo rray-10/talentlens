@@ -1,0 +1,170 @@
+# 履歷查詢（SQL 集中在這裡；資料表欄位改名時只需要改這個檔案）
+from __future__ import annotations
+
+import math
+import sqlite3
+from dataclasses import dataclass
+
+from .current_user import CurrentUser, scope_condition
+
+PAGE_SIZE = 20
+
+STATUSES = ("待篩選", "已轉寄主管", "面試中", "已錄取", "未錄取")
+SOURCES = ("A 人力銀行", "B 人力銀行", "C 打工平台", "D 人才網", "內推", "自行投遞")
+
+# 排序欄位（網址 sort 參數）→ SQL 運算式
+# 狀態依流程順序排，不依字面
+SORT_COLUMNS: dict[str, str] = {
+    "received_at": "v.received_at",
+    "name": "v.name",
+    "job": "v.job_title",
+    "source": "v.source",
+    "education": "v.school",
+    "experience": "v.experience_min_years",
+    "status": "CASE v.status "
+    + " ".join(f"WHEN '{s}' THEN {i}" for i, s in enumerate(STATUSES))
+    + " END",
+    "recruiter": "v.recruiter",
+}
+DEFAULT_SORT = "received_at"
+DEFAULT_ORDER = "desc"
+
+UNCLASSIFIED = "unclassified"
+
+
+@dataclass(frozen=True)
+class ResumeListFilters:
+    q: str | None = None
+    job: int | str | None = None  # 職缺 id，或 UNCLASSIFIED
+    source: str | None = None
+    status: str | None = None
+    received_from: str | None = None  # YYYY-MM-DD
+    received_to: str | None = None  # YYYY-MM-DD，含當天
+    exp_min: int | None = None
+    exp_max: int | None = None
+    parse_failed: bool = False
+
+
+@dataclass(frozen=True)
+class ResumeListPage:
+    items: list[dict[str, object]]
+    total: int
+    page: int
+    page_size: int
+
+
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _to_iso(taipei_time: str | None) -> str | None:
+    """資料庫存台北時間 'YYYY-MM-DD HH:MM:SS'，API 一律回帶時區的 ISO 8601。"""
+    if taipei_time is None:
+        return None
+    return taipei_time.replace(" ", "T") + "+08:00"
+
+
+def _where(user: CurrentUser, f: ResumeListFilters) -> tuple[str, list[object]]:
+    scope_sql, params = scope_condition(user, "v")
+    conditions = [scope_sql]
+
+    if f.q:
+        like = f"%{_escape_like(f.q)}%"
+        conditions.append(
+            "(v.name LIKE ? ESCAPE '\\' OR v.email LIKE ? ESCAPE '\\'"
+            " OR v.skills LIKE ? ESCAPE '\\' OR v.school LIKE ? ESCAPE '\\')"
+        )
+        params += [like, like, like, like]
+    if f.job == UNCLASSIFIED:
+        conditions.append("v.job_id IS NULL")
+    elif f.job is not None:
+        conditions.append("v.job_id = ?")
+        params.append(f.job)
+    if f.source:
+        conditions.append("v.source = ?")
+        params.append(f.source)
+    if f.status:
+        conditions.append("v.status = ?")
+        params.append(f.status)
+    if f.received_from:
+        conditions.append("v.received_at >= ?")
+        params.append(f"{f.received_from} 00:00:00")
+    if f.received_to:
+        conditions.append("v.received_at < date(?, '+1 day')")
+        params.append(f.received_to)
+    if f.exp_min is not None or f.exp_max is not None:
+        # 有年資條件時，年資未解析的不出現
+        conditions.append("v.experience_min_years IS NOT NULL")
+        if f.exp_min is not None:
+            conditions.append("v.experience_min_years >= ?")
+            params.append(f.exp_min)
+        if f.exp_max is not None:
+            conditions.append("v.experience_min_years <= ?")
+            params.append(f.exp_max)
+    if f.parse_failed:
+        conditions.append("v.parse_failed = 1")
+
+    return " AND ".join(conditions), params
+
+
+def _order_by(sort: str, order: str) -> str:
+    column = SORT_COLUMNS[sort]
+    direction = "ASC" if order == "asc" else "DESC"
+    # 空值一律排最後；同值時依 id 讓順序固定（上一份／下一份需要穩定順序）
+    return f"({column}) IS NULL, {column} {direction}, v.id {direction}"
+
+
+def list_resumes(
+    conn: sqlite3.Connection,
+    user: CurrentUser,
+    filters: ResumeListFilters,
+    sort: str = DEFAULT_SORT,
+    order: str = DEFAULT_ORDER,
+    page: int = 1,
+    page_size: int = PAGE_SIZE,
+) -> ResumeListPage:
+    where_sql, params = _where(user, filters)
+
+    total = conn.execute(
+        f"SELECT count(*) FROM v_resume_list v WHERE {where_sql}", params
+    ).fetchone()[0]
+
+    # 頁碼超出範圍時改到最後一頁
+    last_page = max(1, math.ceil(total / page_size))
+    page = min(max(page, 1), last_page)
+
+    rows = conn.execute(
+        f"""
+        SELECT v.id, v.received_at, v.name, v.job_id, v.job_title, v.source,
+               v.school, v.major, v.degree, v.experience_range, v.status, v.recruiter,
+               v.parse_failed, v.needs_manual_fill, v.duplicate_of, v.is_read
+        FROM v_resume_list v
+        WHERE {where_sql}
+        ORDER BY {_order_by(sort, order)}
+        LIMIT ? OFFSET ?
+        """,
+        [*params, page_size, (page - 1) * page_size],
+    ).fetchall()
+
+    items = [
+        {
+            "id": r["id"],
+            "received_at": _to_iso(r["received_at"]),
+            "name": r["name"],
+            "job_id": r["job_id"],
+            "job_title": r["job_title"],
+            "source": r["source"],
+            "school": r["school"],
+            "major": r["major"],
+            "degree": r["degree"],
+            "experience_range": r["experience_range"],
+            "status": r["status"],
+            "recruiter": r["recruiter"],
+            "parse_failed": bool(r["parse_failed"]),
+            "needs_manual_fill": bool(r["needs_manual_fill"]),
+            "duplicate_of": r["duplicate_of"],
+            "is_read": bool(r["is_read"]),
+        }
+        for r in rows
+    ]
+    return ResumeListPage(items=items, total=total, page=page, page_size=page_size)
