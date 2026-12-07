@@ -37,7 +37,7 @@
 | 圖示 | Lucide | `lucide-react` `^1.87.0` |
 | 字型 | Manrope、Noto Sans TC | `@fontsource-variable/manrope` `^5.3.0`、`@fontsource-variable/noto-sans-tc` `^5.3.1`（隨專案打包，不連外部字型服務） |
 | 型別套件 | @types/react、@types/react-dom | `^18.3.32`、`^18.3.7`（開發依賴） |
-| 後端 | FastAPI（Python） | 登入與權限開發中（`feature/auth-login`）；REST API，自動產生 OpenAPI |
+| 後端 | FastAPI（Python） | 登入與權限開發中（`feature/auth`）；REST API，自動產生 OpenAPI |
 | 密碼雜湊 | bcrypt | `bcrypt` 套件 |
 | 資料庫 | SQLite | 以 `backend/schema.sql`（v2）為基準；之後表結構變更只能用 `backend/migrations/` 的 SQL 檔 |
 
@@ -320,8 +320,8 @@ hr-homework/
 ## 16. 目前狀態（骨架階段）
 
 - 已完成：版面、路由、選單、角色守門、共用元件、共用常數與 hook；假資料登入（前端，第一階段）；SQLite schema v2。
-- 進行中（`feature/auth-login`，欣芮）：登入、登出、`/me`、閒置登出、登入鎖定、`require_role`、`resume_scope`、存取紀錄（簡易版）、前端改接 API。
-- 之後（`feature/auth-accounts`，欣芮）：P06 帳號管理、種子帳號、停用與重設密碼。
+- 進行中（`feature/auth`，欣芮）：登入、登出、`/me`、閒置登出、登入鎖定、`require_role`、`resume_scope`、存取紀錄（保留兩年）、前端改接 API、帳號管理後端（P06，含管理員重設密碼）、種子帳號指令。
+- 之後（欣芮）：P06 帳號管理前端頁面、權限管理分頁（帳號／職缺與負責人）、P07 職缺與負責人。
 - 之後接真正 API 時，只改 `auth/authConfig.ts` 的 `AUTH_MODE` 與 `auth/authService.ts` 內部。
 - 尚未做：操作紀錄查詢頁（P08）、使用者自行改密碼、密碼找回。
 

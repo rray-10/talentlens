@@ -38,7 +38,7 @@
 ## 分支與提交
 
 - 共用分支是 `stag`，不直接在上面開發。
-- 功能分支命名為 `feature/<模組>-<簡述>`，例如 `feature/auth-login`。
+- 功能分支命名為 `feature/<模組>-<簡述>`，例如 `feature/auth`。
 - 每個功能要帶測試；驗收以規格書該則 User Story 的驗收條件為準。
 - 只在使用者要求時才 push 或開 PR。
 
