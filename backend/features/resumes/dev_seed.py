@@ -53,10 +53,15 @@ def seed(count: int) -> None:
             received = now - timedelta(minutes=rng.randint(0, 60 * 24 * 40))
             source = rng.choice(SOURCES)
             parse_failed = rng.random() < 0.05
-            job_id = None if rng.random() < 0.08 else rng.choice(JOBS)[0]
+            # 解析失敗：職缺對不到（未分類），還停在待篩選，也不會被轉寄
+            job_id = None if parse_failed or rng.random() < 0.08 else rng.choice(JOBS)[0]
             school, major = rng.choice(SCHOOLS)
             exp_min, exp_range = rng.choice(EXPERIENCE)
-            status = rng.choices(["待篩選", "已轉寄主管", "面試中", "已錄取", "未錄取"], [50, 20, 12, 5, 13])[0]
+            status = (
+                "待篩選"
+                if parse_failed
+                else rng.choices(["待篩選", "已轉寄主管", "面試中", "已錄取", "未錄取"], [50, 20, 12, 5, 13])[0]
+            )
             archived = rng.random() < 0.1
             row = {
                 "job_id": job_id,
@@ -86,7 +91,8 @@ def seed(count: int) -> None:
                     "INSERT INTO resume_skills (resume_id, skill) VALUES (?, ?)",
                     [(resume_id, s) for s in rng.sample(SKILLS, 3)],
                 )
-            if status != "待篩選" and status != "未錄取" or rng.random() < 0.3:
+            # 轉寄過的履歷狀態至少是「已轉寄主管」；未錄取的有一部分是轉寄後才被刷掉
+            if status in ("已轉寄主管", "面試中", "已錄取") or (status == "未錄取" and rng.random() < 0.3):
                 manager = 4 if job_id in (1, 2) else 5
                 conn.execute(
                     "INSERT INTO forwards (batch_id, resume_id, sender_id, recipient_id, subject, result)"
