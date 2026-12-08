@@ -6,13 +6,16 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend import db
+from backend.core.access_log import log_access
 
 from . import detail, repo
+from . import permanent
+from .archive import ARCHIVE_REASONS, archive_resume, restore_resume
 from .current_user import CurrentUser, get_current_user
 from .status import StatusChangeError, change_status, manual_next_statuses
 
@@ -149,6 +152,30 @@ def list_resumes(
     }
 
 
+@router.get("/archived")
+def list_archived(
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    query: Annotated[ListQuery, Depends(list_query)],
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> dict[str, object]:
+    """P05 已封存履歷列表。資料範圍與 P03 相同；用人主管 403。status 為封存前的狀態。
+
+    注意：此路由要寫在 /{resume_id} 之前，否則會被當成履歷 id。
+    """
+    if user.role not in ("admin", "recruiter"):
+        raise _forbidden()
+    with closing(db.get_conn()) as conn:
+        result = repo.list_resumes(
+            conn, user, query.filters, sort=query.sort, order=query.order, page=page, archived=True
+        )
+    return {
+        "items": result.items,
+        "total": result.total,
+        "page": result.page,
+        "page_size": result.page_size,
+    }
+
+
 class StatusChangeBody(BaseModel):
     status: str
 
@@ -200,6 +227,120 @@ def batch_update_status(
                 succeeded.append(resume_id)
             except StatusChangeError as err:
                 failed.append({"id": resume_id, "code": err.code, "message": err.message})
+        conn.commit()
+    return {"succeeded": succeeded, "failed": failed}
+
+
+# ---------- 封存與還原（欣芮，US-12、US-13）----------
+
+
+class ArchiveBody(BaseModel):
+    reason: str
+
+
+class BatchArchiveBody(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+    reason: str
+
+
+def _client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+def _state_error(err: StatusChangeError) -> HTTPException:
+    return HTTPException(status_code=err.http_status, detail={"code": err.code, "message": err.message})
+
+
+@router.post("/{resume_id}/archive")
+def archive_one(
+    resume_id: int,
+    body: ArchiveBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """封存（P04）。原因必填；已封存回 409；用人主管與範圍外回 403。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            archive_resume(conn, resume_id, body.reason, operator_id=user.id)
+        except StatusChangeError as err:
+            conn.rollback()
+            raise _state_error(err) from None
+        log_access(conn, "archive", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        conn.commit()
+    return {"id": resume_id, "archived": True}
+
+
+@router.post("/{resume_id}/restore")
+def restore(
+    resume_id: int,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """還原（P04、P05）。狀態回到封存前；未封存回 409；用人主管與範圍外回 403。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            restore_resume(conn, resume_id, operator_id=user.id)
+        except StatusChangeError as err:
+            conn.rollback()
+            raise _state_error(err) from None
+        log_access(conn, "restore", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        conn.commit()
+    return {"id": resume_id, "archived": False}
+
+
+@router.post("/{resume_id}/permanent-delete")
+def permanent_delete(
+    resume_id: int,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """永久刪除（P05，僅系統管理員）。須先封存；刪除資料列與 .eml、附件檔案，並寫入存取紀錄。"""
+    if user.role != "admin":
+        raise _forbidden()
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            paths = permanent.delete_resume(conn, resume_id, operator_id=user.id)
+        except StatusChangeError as err:
+            conn.rollback()
+            raise _state_error(err) from None
+        log_access(
+            conn, "permanent_delete", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request)
+        )
+        conn.commit()
+    files_failed = permanent.remove_files(paths)
+    return {"id": resume_id, "deleted": True, "files_failed": files_failed}
+
+
+@router.post("/batch-archive")
+def batch_archive(
+    body: BatchArchiveBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """批次封存（P03）。逐筆處理，部分失敗不影響其他筆；回傳成功的 id 與失敗原因。"""
+    _require_editor(user)
+    if body.reason not in ARCHIVE_REASONS:
+        raise _bad_request("INVALID_REASON", "封存原因不正確")
+    succeeded: list[int] = []
+    failed: list[dict[str, object]] = []
+    ip = _client_ip(request)
+    with closing(db.get_conn()) as conn:
+        for resume_id in dict.fromkeys(body.ids):
+            if repo.resume_access(conn, user, resume_id) != "ok":
+                failed.append({"id": resume_id, "code": "NOT_FOUND", "message": "找不到這份履歷或沒有權限"})
+                continue
+            try:
+                archive_resume(conn, resume_id, body.reason, operator_id=user.id)
+            except StatusChangeError as err:
+                failed.append({"id": resume_id, "code": err.code, "message": err.message})
+                continue
+            log_access(conn, "archive", user_id=user.id, target_type="resume", target_id=resume_id, ip=ip)
+            succeeded.append(resume_id)
         conn.commit()
     return {"succeeded": succeeded, "failed": failed}
 

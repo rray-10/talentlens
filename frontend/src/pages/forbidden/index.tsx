@@ -16,7 +16,7 @@ export function ForbiddenPage() {
       <PageHeader title="無權限" />
       <Result
         status="403"
-        title="你沒有權限瀏覽此頁面"
+        title="你沒有權限查看此頁面"
         extra={
           <Button type="primary" onClick={() => navigate(target.path)}>
             {target.label}

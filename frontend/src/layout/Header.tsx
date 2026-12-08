@@ -49,7 +49,7 @@ export function Header({ onToggleMenu }: HeaderProps) {
         </Typography.Text>
         <Space size="small">
           <ThemeToggle />
-          <Button icon={<LogOut size={16} aria-hidden="true" />} onClick={handleLogout}>
+          <Button type="text" icon={<LogOut size={16} aria-hidden="true" />} onClick={handleLogout}>
             登出
           </Button>
         </Space>

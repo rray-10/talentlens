@@ -61,6 +61,111 @@ body {
   font-weight: 700;
 }
 
+/* 首頁 KPI 卡片：左 Icon、中標題與數字、右 Chevron；整張可點擊 */
+.tl-kpi {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 120px;
+  padding: 20px;
+  text-align: left;
+  font: inherit;
+  color: var(--tl-text);
+  background: var(--tl-kpi);
+  border: 1px solid var(--tl-line);
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgb(8 26 56 / 4%);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.tl-kpi:hover {
+  border-color: var(--tl-action);
+  background: var(--tl-kpi-hover);
+}
+
+.tl-kpi:active {
+  background: var(--tl-kpi-hover);
+  transform: translateY(1px);
+}
+
+.tl-kpi:focus-visible {
+  outline: 2px solid var(--tl-action);
+  outline-offset: 3px;
+}
+
+.tl-kpi-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--tl-kpi-icon-text);
+  background: var(--tl-kpi-icon);
+  border-radius: 8px;
+}
+
+.tl-kpi-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tl-kpi-label {
+  color: var(--tl-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tl-kpi-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-kpi--alert .tl-kpi-icon {
+  color: var(--tl-error);
+  background: color-mix(in srgb, var(--tl-error) 16%, var(--tl-surface));
+}
+
+.tl-kpi--alert .tl-kpi-value {
+  color: var(--tl-error);
+}
+
+.tl-kpi-chevron {
+  color: var(--tl-muted);
+}
+
+/* 數字等寬，數量與百分比對齊 */
+.tl-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* 週報表格：列高、隔行底色、總計列分隔線 */
+.tl-report-table .ant-table-tbody > tr > td {
+  height: 42px;
+  padding-block: 8px;
+}
+
+.tl-report-table .ant-table-tbody > tr:nth-child(even) > td {
+  background: var(--tl-table-stripe);
+}
+
+.tl-report-table .tl-total-row > td {
+  font-weight: 700;
+  border-top: 1px solid var(--tl-line);
+}
+
+/* 側欄收合按鈕：與導覽同色，不再是深色整條 */
+.tl-sider .ant-layout-sider-trigger {
+  background: transparent;
+  color: var(--tl-muted);
+  border-top: 1px solid var(--tl-line);
+}
+
 /* 登入頁 */
 .tl-login {
   display: grid;

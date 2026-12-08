@@ -5,6 +5,7 @@ __pycache__/
 
 # Node
 node_modules/
+frontend/dist/
 
 # 資料（不上傳）
 data/*.db

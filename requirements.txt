@@ -3,3 +3,4 @@ uvicorn
 bcrypt
 pytest
 httpx
+reportlab==4.1.0
