@@ -81,7 +81,7 @@ export const FONT_FAMILY =
 export const LAYOUT = {
   headerHeight: 72,
   siderWidth: 216,
-  contentPadding: 32,
+  siderCollapsedWidth: 72,
 } as const;
 
 /** 提供給 global.css 的變數 */

@@ -91,6 +91,8 @@ export function DataTable<T extends object>({
       loading={loading}
       rowKey={rowKey}
       onChange={handleChange}
+      // 欄位多時在表格內水平捲動，不讓整個頁面捲動
+      scroll={{ x: 'max-content' }}
       pagination={{
         current: pagination.page,
         pageSize: pagination.pageSize,

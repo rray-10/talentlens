@@ -4,7 +4,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { findActiveMenuKey, getVisibleMenuItems } from '../app/menu';
 import { useCurrentUser } from '../auth/useCurrentUser';
 
-export function SideMenu() {
+export interface SideMenuProps {
+  /** 側邊選單收合時只顯示圖示（Menu inlineCollapsed） */
+  collapsed?: boolean;
+}
+
+export function SideMenu({ collapsed = false }: SideMenuProps) {
   const { user } = useCurrentUser();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -28,6 +33,7 @@ export function SideMenu() {
   return (
     <Menu
       mode="inline"
+      inlineCollapsed={collapsed}
       style={{ borderInlineEnd: 0, height: '100%' }}
       items={items}
       selectedKeys={activeKey !== undefined ? [activeKey] : []}
