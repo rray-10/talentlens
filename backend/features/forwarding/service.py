@@ -18,11 +18,11 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from ..common.errors import AppError, Conflict, Forbidden, InvalidInput, NotFound
 from .mailer import Mailer, MailError
 
-
-class ForwardError(Exception):
-    """可以直接顯示給使用者的錯誤（權限、狀態、收件人不合法等）。"""
+# 轉寄相關錯誤統一用 AppError 的子類（可帶 HTTP 狀態碼）；保留舊名稱方便測試與既有程式
+ForwardError = AppError
 
 
 @dataclass(frozen=True)
@@ -43,9 +43,9 @@ class ForwardOutcome:
 def _load_resume(conn: sqlite3.Connection, resume_id: int) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM resumes WHERE id = ?", (resume_id,)).fetchone()
     if row is None:
-        raise ForwardError("找不到此履歷")
+        raise NotFound("找不到此履歷")
     if row["archived_at"] is not None:
-        raise ForwardError("已封存的履歷不能轉寄，請先還原")
+        raise Conflict("已封存的履歷不能轉寄，請先還原")
     return row
 
 
@@ -54,7 +54,7 @@ def _check_sender(conn: sqlite3.Connection, sender_id: int, resume: sqlite3.Row)
         "SELECT id, role, is_active FROM users WHERE id = ?", (sender_id,)
     ).fetchone()
     if user is None or not user["is_active"]:
-        raise ForwardError("操作者不存在或已停用")
+        raise Forbidden("操作者不存在或已停用")
     if user["role"] == "admin":
         return
     if user["role"] == "recruiter":
@@ -64,8 +64,8 @@ def _check_sender(conn: sqlite3.Connection, sender_id: int, resume: sqlite3.Row)
         # 未分類履歷（job_id 為空）沒有負責人，招募專員看不到，也不能轉寄
         if job is not None and job["recruiter_id"] == sender_id:
             return
-        raise ForwardError("只能轉寄自己負責職缺的履歷")
-    raise ForwardError("用人主管不能轉寄履歷")
+        raise Forbidden("只能轉寄自己負責職缺的履歷")
+    raise Forbidden("用人主管不能轉寄履歷")
 
 
 def _load_recipient(conn: sqlite3.Connection, recipient_id: int) -> sqlite3.Row:
@@ -73,7 +73,7 @@ def _load_recipient(conn: sqlite3.Connection, recipient_id: int) -> sqlite3.Row:
         "SELECT id, email, role, is_active FROM users WHERE id = ?", (recipient_id,)
     ).fetchone()
     if row is None or row["role"] != "manager" or not row["is_active"]:
-        raise ForwardError("收件人必須是啟用中的用人主管")
+        raise InvalidInput("收件人必須是啟用中的用人主管")
     return row
 
 
@@ -162,11 +162,11 @@ def forward_resume(
 
     unique_ids = list(dict.fromkeys(recipient_ids))
     if not unique_ids:
-        raise ForwardError("請至少選擇一位收件人")
+        raise InvalidInput("請至少選擇一位收件人")
     recipients = [_load_recipient(conn, rid) for rid in unique_ids]
 
     if not subject.strip():
-        raise ForwardError("主旨不可空白")
+        raise InvalidInput("主旨不可空白")
 
     attachments = _attachments_of(conn, resume_id) if include_attachment else []
     batch_id = str(uuid.uuid4())
@@ -208,7 +208,7 @@ def retry_recipient(
         (resume_id, recipient_id),
     ).fetchone()
     if last is None:
-        raise ForwardError("沒有可重試的失敗紀錄")
+        raise NotFound("沒有可重試的失敗紀錄")
 
     resume = _load_resume(conn, resume_id)
     _check_sender(conn, sender_id, resume)

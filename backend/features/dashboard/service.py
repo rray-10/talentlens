@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Sequence
 
+from ..common.errors import AppError, Forbidden, InvalidInput
+
 TAIPEI = timezone(timedelta(hours=8))
 MAX_PERIOD_DAYS = 366  # 「最長一年」
 
@@ -24,8 +26,8 @@ RECEIVED_BASE = "r.duplicate_of IS NULL AND COALESCE(r.archive_reason, '') <> '�
 LIVE_BASE = "r.archived_at IS NULL AND r.duplicate_of IS NULL"
 
 
-class StatsError(Exception):
-    """可直接顯示給使用者的錯誤。"""
+# 統計錯誤統一用 AppError 的子類（可帶 HTTP 狀態碼）；保留舊名稱方便測試與既有程式
+StatsError = AppError
 
 
 def taipei_today() -> date:
@@ -39,9 +41,9 @@ class Period:
 
     def __post_init__(self) -> None:
         if self.end < self.start:
-            raise StatsError("迄日不可早於起日")
+            raise InvalidInput("迄日不可早於起日")
         if (self.end - self.start).days + 1 > MAX_PERIOD_DAYS:
-            raise StatsError("日期區間最長一年")
+            raise InvalidInput("日期區間最長一年")
 
     @property
     def lo(self) -> str:
@@ -66,7 +68,7 @@ def _scope(conn: sqlite3.Connection, user_id: int) -> tuple[str, tuple]:
         "SELECT role, is_active FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     if row is None or not row["is_active"]:
-        raise StatsError("操作者不存在或已停用")
+        raise Forbidden("操作者不存在或已停用")
     if row["role"] == "admin":
         return "", ()
     if row["role"] == "recruiter":
@@ -74,7 +76,7 @@ def _scope(conn: sqlite3.Connection, user_id: int) -> tuple[str, tuple]:
             " AND r.job_id IN (SELECT id FROM jobs WHERE recruiter_id = ?)",
             (user_id,),
         )
-    raise StatsError("用人主管不能查看統計")
+    raise Forbidden("用人主管不能查看統計")
 
 
 def _job_filter(job_ids: Optional[Sequence[int]]) -> tuple[str, tuple]:
@@ -288,6 +290,17 @@ def _stage_rates(c: dict) -> dict:
         "interview": _rate(c["interview"], c["forwarded"]),
         "hired": _rate(c["hired"], c["interview"]),
     }
+
+
+def visible_jobs(conn: sqlite3.Connection, user_id: int) -> list[dict]:
+    """目前使用者可以選的職缺：管理員看全部，招募專員只看自己負責的。"""
+    scope, sp = _scope(conn, user_id)
+    if scope:
+        sql = "SELECT id, title FROM jobs WHERE recruiter_id = ? ORDER BY title"
+        rows = conn.execute(sql, (user_id,)).fetchall()
+    else:
+        rows = conn.execute("SELECT id, title FROM jobs ORDER BY title").fetchall()
+    return [{"id": r["id"], "title": r["title"]} for r in rows]
 
 
 def report(
