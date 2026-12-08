@@ -1,6 +1,7 @@
 # 用法：
 #   .venv/bin/python -m backend.seed load    寫入種子資料（可重複執行）
-#   .venv/bin/python -m backend.seed clear   移除種子的職缺與組別，並停用種子帳號
+#   .venv/bin/python -m backend.seed clear         只移除種子履歷（帳號、職缺保留，可照常登入）
+#   .venv/bin/python -m backend.seed clear --all   另外移除種子的職缺與組別，並停用種子帳號
 import argparse
 
 from backend.seed import run
@@ -11,7 +12,8 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     load_parser = sub.add_parser("load", help="寫入種子資料（可重複執行）")
     load_parser.add_argument("--resumes", type=int, default=80, help="種子履歷筆數，0 表示不寫入履歷（預設 80）")
-    sub.add_parser("clear", help="移除種子的履歷、職缺與組別，並停用種子帳號")
+    clear_parser = sub.add_parser("clear", help="移除種子履歷；加 --all 另外移除職缺、組別並停用種子帳號")
+    clear_parser.add_argument("--all", action="store_true", help="完整清除：另外移除種子職缺與組別，並停用種子帳號")
     args = parser.parse_args()
     try:
         if args.command == "load":
@@ -26,7 +28,7 @@ def main() -> None:
                 for role, email, password in report["issued"]:
                     print(f"  {role:<10} {email:<28} {password}")
         else:
-            report = run.clear()
+            report = run.clear(full=args.all)
             print(f"種子資料版本：{report['version']}")
             for label in report["removed"]:
                 print(f"  移除 {label}")
