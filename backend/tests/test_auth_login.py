@@ -189,5 +189,5 @@ def test_form_post_is_rejected_by_json_only_body(client):
         data={"email": "a@example.com", "password": "x"},
     )
 
-    assert response.status_code == 422
+    assert response.status_code == 400
     assert response.json()["code"] == "VALIDATION_ERROR"

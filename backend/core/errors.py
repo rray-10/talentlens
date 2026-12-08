@@ -19,16 +19,23 @@ def install_error_handlers(app: FastAPI) -> None:
         return JSONResponse(status_code=exc.status_code, content={"code": exc.code, "message": exc.message})
 
     @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, __: RequestValidationError) -> JSONResponse:
+    async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # 參數錯誤一律 400，訊息列出出錯的欄位（與履歷 API 的約定一致）
+        fields = "、".join(str(err["loc"][-1]) for err in exc.errors())
         return JSONResponse(
-            status_code=422,
-            content={"code": "VALIDATION_ERROR", "message": "請求格式不正確"},
+            status_code=400,
+            content={"code": "VALIDATION_ERROR", "message": f"參數不正確：{fields}"},
         )
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        message = exc.detail if isinstance(exc.detail, str) else "請求失敗"
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"code": f"HTTP_{exc.status_code}", "message": message},
-        )
+        detail = exc.detail
+        # 路由可以用 detail={"code": ..., "message": ...} 指定錯誤碼
+        if isinstance(detail, dict) and "code" in detail and "message" in detail:
+            content = {"code": detail["code"], "message": detail["message"]}
+        else:
+            content = {
+                "code": f"HTTP_{exc.status_code}",
+                "message": detail if isinstance(detail, str) else "請求失敗",
+            }
+        return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)

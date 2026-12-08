@@ -9,6 +9,7 @@ from backend.db import DB_PATH, get_conn, init_db
 from backend.features.accounts.lookup import router as lookup_router
 from backend.features.jobs.assign import router as assign_router
 from backend.features.org.router import router as org_router
+from backend.features.resumes.router import router as resumes_router
 from backend.features.jobs.router import router as jobs_router
 from backend.features.accounts.router import router as accounts_router
 from backend.features.auth.router import router as auth_router
@@ -32,4 +33,5 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     app.include_router(jobs_router, prefix="/api")
     app.include_router(assign_router, prefix="/api")
     app.include_router(org_router, prefix="/api")
+    app.include_router(resumes_router, prefix="/api")  # 阿崴：履歷列表與詳情
     return app

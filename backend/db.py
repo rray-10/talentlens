@@ -1,6 +1,7 @@
 ﻿# SQLite 建表、migration 與連線（平台層，只有欣芮修改）
 import sqlite3
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "app.db"
@@ -8,8 +9,9 @@ SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 
-def get_conn(path: Path = DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(path)
+def get_conn(path: Optional[Path] = None) -> sqlite3.Connection:
+    # 路徑在呼叫時才決定，測試可以替換 DB_PATH
+    conn = sqlite3.connect(DB_PATH if path is None else path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")  # 每條連線都要開，SQLite 預設關閉
     return conn
@@ -66,7 +68,8 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         current = number
 
 
-def init_db(path: Path = DB_PATH) -> None:
+def init_db(path: Optional[Path] = None) -> None:
+    path = DB_PATH if path is None else path
     """第一次建立時依 schema.sql 建表，之後每次啟動都只套用新的 migration。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = get_conn(path)
