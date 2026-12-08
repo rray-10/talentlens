@@ -1,5 +1,6 @@
 // 週報統計：日期區間、摘要與前期比較、漏斗、各職缺比較表、封存原因與狀態。
 // 預設區間為上一個完整週；職缺篩選會同時影響這一區的所有數字與之後的 PDF。
+import { Info } from 'lucide-react';
 import { Button, Card, Col, Input, Row, Select, Space, Statistic, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { FunnelChart } from './FunnelChart';
@@ -27,7 +28,7 @@ const SUMMARY_LABELS: Array<{ key: keyof SummaryCounts; label: string }> = [
 function diffText(current: number, previous: number): string {
   const d = current - previous;
   const text = d === 0 ? '±0' : d > 0 ? `+${d}` : `${d}`;
-  return `前期 ${previous}（${text}）`;
+  return `上一期 ${previous}（${text}）`;
 }
 
 function LabelTable({ title, head, rows }: { title: string; head: string; rows: LabelCount[] }) {
@@ -50,7 +51,7 @@ function LabelTable({ title, head, rows }: { title: string; head: string; rows: 
 }
 
 export function WeeklyReport(props: WeeklyReportProps) {
-  const { report, loading, period, periodError, jobs, selectedJobIds, onPeriodChange, onJobsChange } = props;
+  const { report, period, periodError, jobs, selectedJobIds, onPeriodChange, onJobsChange } = props;
 
   const compareColumns: ColumnsType<FunnelRow> = [
     { title: '職缺', dataIndex: 'title', width: 200 },
@@ -80,7 +81,6 @@ export function WeeklyReport(props: WeeklyReportProps) {
   return (
     <Card
       title="週報統計"
-      loading={loading}
       extra={
         <Tooltip title="PDF 匯出待後端完成後開放">
           <Button disabled>匯出 PDF</Button>
@@ -142,7 +142,17 @@ export function WeeklyReport(props: WeeklyReportProps) {
               ))}
             </Row>
 
-            <Card size="small" title="漏斗（同一批收到的履歷，各階段曾到達的人數）">
+            <Card
+              size="small"
+              title={
+                <Space size={6}>
+                  漏斗
+                  <Tooltip title="同一批在期間內收到的履歷，各階段曾到達的人數與占收到履歷的比例。">
+                    <Info size={16} style={{ color: 'var(--tl-muted)' }} />
+                  </Tooltip>
+                </Space>
+              }
+            >
               {selectedJobIds.length === 0 ? (
                 <FunnelChart title="全部職缺總計" counts={report.funnel.total} />
               ) : (

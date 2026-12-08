@@ -115,7 +115,7 @@ export function TrendChart({ series, jobs, selectedJobIds, onChange }: TrendChar
                 width={colW - 8}
                 height={plotH + 12}
                 rx={8}
-                style={{ fill: 'var(--tl-chart-current)', fillOpacity: 0.14 }}
+                style={{ fill: 'var(--tl-chart-line)', fillOpacity: 0.1 }}
               />
             ) : null,
           )}
@@ -153,7 +153,7 @@ export function TrendChart({ series, jobs, selectedJobIds, onChange }: TrendChar
             const d = s.weeks.map((w, i) => `${i === 0 ? 'M' : 'L'}${xOf(i)},${yOf(w.count)}`).join(' ');
             return (
               <g key={s.key}>
-                <path d={d} fill="none" strokeWidth={3} strokeLinejoin="round" strokeLinecap="round" style={{ stroke: color }} />
+                <path d={d} fill="none" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" style={{ stroke: color }} />
                 {s.weeks.map((w, i) => {
                   const cx = xOf(i);
                   const cy = yOf(w.count);

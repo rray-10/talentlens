@@ -1,7 +1,7 @@
 // P02 首頁儀表板（前端 D，交接後由阿圭負責）
 // 四張即時卡片、近四週收件趨勢、週報統計。資料來源目前為假資料，見 features/dashboard/dashboardService.ts。
 import { useMemo, useState } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { Space } from 'antd';
 import { PageHeader } from '../../components/PageHeader';
 import { StatCards } from '../../features/dashboard/StatCards';
@@ -46,6 +46,7 @@ export function DashboardPage() {
     queryKey: ['dashboard', 'report', period.start, period.end, reportJobIds],
     queryFn: () => getReport(period, reportJobIds),
     enabled: periodError === null,
+    placeholderData: keepPreviousData,
   });
 
   return (
