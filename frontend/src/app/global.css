@@ -71,7 +71,7 @@ body {
   text-align: left;
   font: inherit;
   color: var(--tl-text);
-  background: var(--tl-surface);
+  background: var(--tl-kpi);
   border: 1px solid var(--tl-line);
   border-radius: 12px;
   box-shadow: 0 8px 24px rgb(8 26 56 / 6%);
@@ -81,7 +81,7 @@ body {
 
 .tl-kpi:hover {
   border-color: var(--tl-action);
-  background: var(--tl-tint);
+  background: var(--tl-kpi-hover);
 }
 
 .tl-kpi:focus-visible {
@@ -95,8 +95,8 @@ body {
   width: 44px;
   height: 44px;
   margin-bottom: 8px;
-  color: var(--tl-action);
-  background: var(--tl-tint);
+  color: var(--tl-kpi-icon-text);
+  background: var(--tl-kpi-icon);
   border-radius: 8px;
 }
 

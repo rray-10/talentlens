@@ -24,6 +24,8 @@ MAX_PERIOD_DAYS = 366  # 「最長一年」
 RECEIVED_BASE = "r.duplicate_of IS NULL AND COALESCE(r.archive_reason, '') <> '非應徵信'"
 # 即時卡片：未封存、非重複
 LIVE_BASE = "r.archived_at IS NULL AND r.duplicate_of IS NULL"
+# 履歷狀態（與 schema.sql 的 CHECK 一致），統計時依此順序列出
+STATUSES = ("待篩選", "已轉寄主管", "面試中", "未錄取", "已錄取")
 
 
 # 統計錯誤統一用 AppError 的子類（可帶 HTTP 狀態碼）；保留舊名稱方便測試與既有程式
@@ -226,7 +228,9 @@ def _status_counts(
             GROUP BY r.status""",
         sp + jp + (period.lo, period.hi),
     ).fetchall()
-    return [{"label": r["label"], "count": r["n"]} for r in rows]
+    counts = {r["label"]: r["n"] for r in rows}
+    # 五個狀態一律列出，沒有資料的補 0（規格要求）
+    return [{"label": s, "count": counts.get(s, 0)} for s in STATUSES]
 
 
 def funnel(

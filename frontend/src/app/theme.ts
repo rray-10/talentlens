@@ -25,6 +25,18 @@ export interface Palette {
   table: string;
   tableHead: string;
   tableHover: string;
+  /** 首頁 KPI 卡片底色、懸停底色、圖示底與圖示字色 */
+  kpi: string;
+  kpiHover: string;
+  kpiIcon: string;
+  kpiIconText: string;
+  /** 趨勢圖面板底色、格線、主線色、本週標示色 */
+  chartPanel: string;
+  chartGrid: string;
+  chartLine: string;
+  chartCurrent: string;
+  /** 多職缺比較時的線條顏色（依序使用） */
+  chartSeries: string[];
 }
 
 const LIGHT: Palette = {
@@ -42,6 +54,15 @@ const LIGHT: Palette = {
   table: '#FFFFFF',
   tableHead: '#ECEFF6',
   tableHover: '#F1F5F9',
+  kpi: '#FFFFFF',
+  kpiHover: '#ECEFF6',
+  kpiIcon: '#ECEFF6',
+  kpiIconText: '#0F3B8C',
+  chartPanel: '#FFFFFF',
+  chartGrid: '#E2E8F0',
+  chartLine: '#0F3B8C',
+  chartCurrent: '#B45309',
+  chartSeries: ['#0F3B8C', '#0E7C6B', '#7C3AED', '#B45309', '#BE185D', '#475569'],
 };
 
 /** 深色：石板灰（登入頁與登入後各頁一致） */
@@ -61,6 +82,15 @@ const DARK: Palette = {
   table: '#26354A',
   tableHead: '#455C77',
   tableHover: '#455E7B',
+  kpi: '#25354B',
+  kpiHover: '#30445F',
+  kpiIcon: '#CADFFF',
+  kpiIconText: '#20395D',
+  chartPanel: '#35465D',
+  chartGrid: 'rgb(218 231 251 / 19%)',
+  chartLine: '#CADFFF',
+  chartCurrent: '#F6DF9B',
+  chartSeries: ['#CADFFF', '#9EE6D5', '#D8B4FE', '#F6DF9B', '#F9A8D4', '#BBC8DB'],
 };
 
 export const PALETTES = { light: LIGHT, dark: DARK } as const;
@@ -97,6 +127,15 @@ export function getCssVariables(palette: Palette): Record<string, string> {
     '--tl-brand-bg': BRAND_PANEL.background,
     '--tl-brand-text': BRAND_PANEL.text,
     '--tl-font': FONT_FAMILY,
+    '--tl-kpi': palette.kpi,
+    '--tl-kpi-hover': palette.kpiHover,
+    '--tl-kpi-icon': palette.kpiIcon,
+    '--tl-kpi-icon-text': palette.kpiIconText,
+    '--tl-chart-panel': palette.chartPanel,
+    '--tl-chart-grid': palette.chartGrid,
+    '--tl-chart-line': palette.chartLine,
+    '--tl-chart-current': palette.chartCurrent,
+    ...Object.fromEntries(palette.chartSeries.map((c, i) => [`--tl-series-${i}`, c])),
   };
 }
 

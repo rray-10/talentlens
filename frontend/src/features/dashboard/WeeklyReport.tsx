@@ -2,8 +2,9 @@
 // 預設區間為上一個完整週；職缺篩選會同時影響這一區的所有數字與之後的 PDF。
 import { Button, Card, Col, Input, Row, Select, Space, Statistic, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { FunnelChart } from './FunnelChart';
 import { formatRate } from './period';
-import type { FunnelRow, JobOption, LabelCount, Period, StageRates, SummaryCounts, WeeklyReport as Report } from './types';
+import type { FunnelRow, JobOption, LabelCount, Period, SummaryCounts, WeeklyReport as Report } from './types';
 
 export interface WeeklyReportProps {
   report: Report | undefined;
@@ -25,7 +26,8 @@ const SUMMARY_LABELS: Array<{ key: keyof SummaryCounts; label: string }> = [
 
 function diffText(current: number, previous: number): string {
   const d = current - previous;
-  return `前期 ${previous}（${d > 0 ? '+' : ''}${d}）`;
+  const text = d === 0 ? '±0' : d > 0 ? `+${d}` : `${d}`;
+  return `前期 ${previous}（${text}）`;
 }
 
 function LabelTable({ title, head, rows }: { title: string; head: string; rows: LabelCount[] }) {
@@ -51,7 +53,7 @@ export function WeeklyReport(props: WeeklyReportProps) {
   const { report, loading, period, periodError, jobs, selectedJobIds, onPeriodChange, onJobsChange } = props;
 
   const compareColumns: ColumnsType<FunnelRow> = [
-    { title: '職缺', dataIndex: 'title' },
+    { title: '職缺', dataIndex: 'title', width: 200 },
     { title: '收到', dataIndex: 'received', width: 80 },
     { title: '成功轉寄', dataIndex: 'forwarded', width: 100 },
     { title: '面試中', dataIndex: 'interview', width: 90 },
@@ -74,16 +76,6 @@ export function WeeklyReport(props: WeeklyReportProps) {
         } satisfies FunnelRow,
       ]
     : [];
-
-  const stages: Array<{ label: string; value: number; rate: StageRates[keyof StageRates]; rateLabel: string }> = report
-    ? [
-        { label: '收到履歷', value: report.funnel.total.received, rate: null, rateLabel: '' },
-        { label: '成功轉寄主管', value: report.funnel.total.forwarded, rate: report.funnel.total.rates.forwarded, rateLabel: '轉寄率' },
-        { label: '面試中', value: report.funnel.total.interview, rate: report.funnel.total.rates.interview, rateLabel: '面試率' },
-        { label: '已錄取', value: report.funnel.total.hired, rate: report.funnel.total.rates.hired, rateLabel: '錄用率' },
-      ]
-    : [];
-  const maxStage = Math.max(1, ...stages.map((s) => s.value));
 
   return (
     <Card
@@ -113,18 +105,26 @@ export function WeeklyReport(props: WeeklyReportProps) {
               onChange={(e) => onPeriodChange({ ...period, end: e.target.value })}
             />
           </div>
-          <Select
-            mode="multiple"
-            allowClear
-            showSearch
-            style={{ minWidth: 260 }}
-            placeholder="全部職缺"
-            value={selectedJobIds}
-            onChange={(values: number[]) => onJobsChange(values)}
-            optionFilterProp="label"
-            options={jobs.map((j) => ({ label: j.title, value: j.id }))}
-            maxTagCount="responsive"
-          />
+          <div>
+            <Typography.Text type="secondary">職缺</Typography.Text>
+            <Space.Compact>
+              <Select
+                mode="multiple"
+                showSearch
+                style={{ minWidth: 240 }}
+                placeholder="全部職缺（總計）"
+                value={selectedJobIds}
+                onChange={(values: number[]) => onJobsChange(values)}
+                optionFilterProp="label"
+                options={jobs.map((j) => ({ label: j.title, value: j.id }))}
+                maxTagCount={2}
+                maxTagPlaceholder={(omitted) => `+${omitted.length}`}
+              />
+              <Button onClick={() => onJobsChange([])} disabled={selectedJobIds.length === 0}>
+                清除
+              </Button>
+            </Space.Compact>
+          </div>
         </Space>
 
         {periodError && <Typography.Text type="danger">{periodError}</Typography.Text>}
@@ -143,28 +143,17 @@ export function WeeklyReport(props: WeeklyReportProps) {
             </Row>
 
             <Card size="small" title="漏斗（同一批收到的履歷，各階段曾到達的人數）">
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                {stages.map((s) => (
-                  <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div style={{ width: 120 }}>{s.label}</div>
-                    <div style={{ flex: 1, background: 'rgba(127,127,127,0.15)', borderRadius: 6, height: 22 }}>
-                      <div
-                        style={{
-                          width: `${(s.value / maxStage) * 100}%`,
-                          minWidth: s.value > 0 ? 4 : 0,
-                          height: '100%',
-                          borderRadius: 6,
-                          background: 'var(--tl-primary, #0F3B8C)',
-                        }}
-                      />
-                    </div>
-                    <div style={{ width: 60, textAlign: 'right' }}>{s.value}</div>
-                    <div style={{ width: 140, color: 'var(--ant-color-text-secondary)' }}>
-                      {s.rateLabel ? `${s.rateLabel} ${formatRate(s.rate)}` : ''}
-                    </div>
-                  </div>
-                ))}
-              </Space>
+              {selectedJobIds.length === 0 ? (
+                <FunnelChart title="全部職缺總計" counts={report.funnel.total} />
+              ) : (
+                <Row gutter={[24, 24]}>
+                  {report.funnel.by_job.map((row) => (
+                    <Col xs={24} xl={report.funnel.by_job.length === 1 ? 24 : 12} key={row.job_id}>
+                      <FunnelChart title={row.title} counts={row} />
+                    </Col>
+                  ))}
+                </Row>
+              )}
             </Card>
 
             <Card size="small" title="各職缺比較">
@@ -173,6 +162,7 @@ export function WeeklyReport(props: WeeklyReportProps) {
                 size="small"
                 pagination={false}
                 columns={compareColumns}
+                scroll={{ x: 'max-content' }}
                 dataSource={[...report.funnel.by_job, ...totalRow]}
                 locale={{ emptyText: '期間內沒有資料' }}
               />

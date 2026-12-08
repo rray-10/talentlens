@@ -167,7 +167,10 @@ class DashboardTests(unittest.TestCase):
     def test_report_status_counts_use_current_status(self):
         r = report(self.conn, 1, LAST_WEEK)
         counts = {row["label"]: row["count"] for row in r["status_counts"]}
-        self.assertEqual(counts, {"已錄取": 1, "已轉寄主管": 1, "待篩選": 3})
+        self.assertEqual(
+            counts,
+            {"待篩選": 3, "已轉寄主管": 1, "面試中": 0, "未錄取": 0, "已錄取": 1},
+        )
 
     def test_previous_period_is_same_length_right_before(self):
         r = report(self.conn, 1, LAST_WEEK)

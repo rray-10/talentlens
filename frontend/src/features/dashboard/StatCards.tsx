@@ -13,11 +13,11 @@ interface CardItem {
   icon: LucideIcon;
 }
 
-export function StatCards({ cards }: { cards: DashboardCards }) {
+export function StatCards({ cards, today }: { cards: DashboardCards; today: string }) {
   const navigate = useNavigate();
   const items: CardItem[] = [
     { key: 'pending', label: '待篩選', value: cards.pending, query: 'status=待篩選', icon: ListFilter },
-    { key: 'today', label: '今日新進', value: cards.today_new, query: 'received=today', icon: Inbox },
+    { key: 'today', label: '今日新進', value: cards.today_new, query: `received_from=${today}&received_to=${today}`, icon: Inbox },
     { key: 'parse', label: '解析失敗', value: cards.parse_failed, query: 'parse_failed=1', icon: FileWarning },
     { key: 'waiting', label: '已轉寄主管等待結果', value: cards.waiting_result, query: 'status=已轉寄主管', icon: Send },
   ];
