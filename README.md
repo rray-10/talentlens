@@ -116,6 +116,7 @@ rm data/app.db                             # 5. 清除舊資料庫（Windows：d
 
 ```bash
 # 終端機 1：後端（本機是 http，所以要關閉 Secure Cookie）
+# 測試用快速登入預設開啟（登入頁的三個按鈕）；不需要的話設 TL_DEV_QUICK_LOGIN=0
 TL_COOKIE_SECURE=0 .venv/bin/uvicorn backend.main:app --port 8000 --reload
 
 # 終端機 2：前端

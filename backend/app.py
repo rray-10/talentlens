@@ -36,6 +36,6 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     app.include_router(assign_router, prefix="/api")
     app.include_router(org_router, prefix="/api")
     app.include_router(resumes_router, prefix="/api")  # 阿崴：履歷列表與詳情
-    if os.environ.get("TL_DEV_QUICK_LOGIN") == "1":  # 測試用快速登入，上線前移除
+    if os.environ.get("TL_DEV_QUICK_LOGIN", "1") != "0":  # 測試用快速登入預設開啟，設為 0 關閉；上線前移除
         app.include_router(dev_login_router, prefix="/api")
     return app

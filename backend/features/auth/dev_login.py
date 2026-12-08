@@ -1,5 +1,5 @@
 # 測試用快速登入（只限開發，上線前移除）。
-# 只有環境變數 TL_DEV_QUICK_LOGIN=1 時才會註冊到 app（見 backend/app.py），不需要密碼。
+# 預設開啟；設定環境變數 TL_DEV_QUICK_LOGIN=0 才會關閉（見 backend/app.py），不需要密碼。
 # 上線前：刪除本檔，並移除 backend/app.py 的註冊、前端 features/dev/ 與登入頁的按鈕。
 import sqlite3
 

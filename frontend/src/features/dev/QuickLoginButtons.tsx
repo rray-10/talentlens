@@ -1,5 +1,5 @@
 // 測試用快速登入按鈕（只限開發模式，上線前移除本檔與登入頁的引用）。
-// 只在 Vite 開發模式顯示（import.meta.env.DEV）；後端需設定 TL_DEV_QUICK_LOGIN=1 才有對應的 API。
+// 只在 Vite 開發模式顯示（import.meta.env.DEV）；後端預設開啟對應的 API，設 TL_DEV_QUICK_LOGIN=0 才關閉。
 import { useState } from 'react';
 import { Alert, Button, Card, Space, Typography } from 'antd';
 import { devLoginApi, type QuickLoginRole } from '../../api/devLogin';
@@ -24,7 +24,11 @@ export function QuickLoginButtons() {
       // 整頁重新載入，讓登入狀態從新的 Cookie 重新讀取
       window.location.assign(getHomeTarget(result.user.role).path);
     } catch (error) {
-      setMessage(error instanceof ApiError ? error.message : '快速登入失敗，請確認後端已啟動');
+      if (error instanceof ApiError && error.status === 404) {
+        setMessage('快速登入未啟用：後端的 TL_DEV_QUICK_LOGIN 被設為 0，請移除該設定後重新啟動後端');
+      } else {
+        setMessage(error instanceof ApiError ? error.message : '快速登入失敗，請確認後端已啟動');
+      }
       setBusy(null);
     }
   };

@@ -3,14 +3,14 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 
 
-def test_quick_login_route_is_absent_by_default(db_path, monkeypatch):
-    monkeypatch.delenv("TL_DEV_QUICK_LOGIN", raising=False)
+def test_quick_login_route_is_absent_when_turned_off(db_path, monkeypatch):
+    monkeypatch.setenv("TL_DEV_QUICK_LOGIN", "0")
     client = TestClient(create_app(db_path=db_path, cookie_secure=False))
     assert client.post("/api/dev/quick-login/admin").status_code == 404
 
 
-def test_quick_login_sets_session_when_enabled(db_path, monkeypatch):
-    monkeypatch.setenv("TL_DEV_QUICK_LOGIN", "1")
+def test_quick_login_sets_session_by_default(db_path, monkeypatch):
+    monkeypatch.delenv("TL_DEV_QUICK_LOGIN", raising=False)
     client = TestClient(create_app(db_path=db_path, cookie_secure=False))
 
     from backend.features.accounts import service
@@ -27,7 +27,7 @@ def test_quick_login_sets_session_when_enabled(db_path, monkeypatch):
 
 
 def test_quick_login_rejects_unknown_role_and_missing_account(db_path, monkeypatch):
-    monkeypatch.setenv("TL_DEV_QUICK_LOGIN", "1")
+    monkeypatch.delenv("TL_DEV_QUICK_LOGIN", raising=False)
     client = TestClient(create_app(db_path=db_path, cookie_secure=False))
     assert client.post("/api/dev/quick-login/guest").status_code == 404
     response = client.post("/api/dev/quick-login/recruiter")
