@@ -167,6 +167,7 @@ def create_job(conn: sqlite3.Connection, actor_id: int, data: Dict[str, Any]) ->
         raise ApiError(409, "TITLE_EXISTS", "已有同名職缺")
     job_id = cursor.lastrowid
     _replace_aliases(conn, job_id, aliases)
+    log_access(conn, "job_create", user_id=actor_id, target_type="job", target_id=job_id)
     conn.commit()
     return get_job(conn, job_id)
 
@@ -211,16 +212,18 @@ def update_job(conn: sqlite3.Connection, actor_id: int, job_id: int, changes: Di
     if aliases is not None:
         _replace_aliases(conn, job_id, aliases)
         rematched = rematch_pending(conn, actor_id, commit=False)
+    log_access(conn, "job_update", user_id=actor_id, target_type="job", target_id=job_id)
     conn.commit()
     result = get_job(conn, job_id)
     result["rematched"] = rematched
     return result
 
 
-def set_open(conn: sqlite3.Connection, job_id: int, is_open: bool) -> Dict[str, Any]:
+def set_open(conn: sqlite3.Connection, actor_id: int, job_id: int, is_open: bool) -> Dict[str, Any]:
     _job_row(conn, job_id)
     # 關閉職缺不刪除履歷；已歸入的履歷仍看得到，新來信仍可歸入（ARCHITECTURE.md 第 23 節）
     conn.execute("UPDATE jobs SET is_open = ? WHERE id = ?", (1 if is_open else 0, job_id))
+    log_access(conn, "job_open" if is_open else "job_close", user_id=actor_id, target_type="job", target_id=job_id)
     conn.commit()
     return get_job(conn, job_id)
 
