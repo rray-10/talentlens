@@ -6,13 +6,15 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend import db
+from backend.core.access_log import log_access
 
 from . import detail, repo
+from .archive import ARCHIVE_REASONS, archive_resume, restore_resume
 from .current_user import CurrentUser, get_current_user
 from .status import StatusChangeError, change_status, manual_next_statuses
 
@@ -200,6 +202,96 @@ def batch_update_status(
                 succeeded.append(resume_id)
             except StatusChangeError as err:
                 failed.append({"id": resume_id, "code": err.code, "message": err.message})
+        conn.commit()
+    return {"succeeded": succeeded, "failed": failed}
+
+
+# ---------- 封存與還原（欣芮，US-12、US-13）----------
+
+
+class ArchiveBody(BaseModel):
+    reason: str
+
+
+class BatchArchiveBody(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+    reason: str
+
+
+def _client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+def _state_error(err: StatusChangeError) -> HTTPException:
+    return HTTPException(status_code=err.http_status, detail={"code": err.code, "message": err.message})
+
+
+@router.post("/{resume_id}/archive")
+def archive_one(
+    resume_id: int,
+    body: ArchiveBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """封存（P04）。原因必填；已封存回 409；用人主管與範圍外回 403。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            archive_resume(conn, resume_id, body.reason, operator_id=user.id)
+        except StatusChangeError as err:
+            conn.rollback()
+            raise _state_error(err) from None
+        log_access(conn, "archive", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        conn.commit()
+    return {"id": resume_id, "archived": True}
+
+
+@router.post("/{resume_id}/restore")
+def restore(
+    resume_id: int,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """還原（P04、P05）。狀態回到封存前；未封存回 409；用人主管與範圍外回 403。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            restore_resume(conn, resume_id, operator_id=user.id)
+        except StatusChangeError as err:
+            conn.rollback()
+            raise _state_error(err) from None
+        log_access(conn, "restore", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        conn.commit()
+    return {"id": resume_id, "archived": False}
+
+
+@router.post("/batch-archive")
+def batch_archive(
+    body: BatchArchiveBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """批次封存（P03）。逐筆處理，部分失敗不影響其他筆；回傳成功的 id 與失敗原因。"""
+    _require_editor(user)
+    if body.reason not in ARCHIVE_REASONS:
+        raise _bad_request("INVALID_REASON", "封存原因不正確")
+    succeeded: list[int] = []
+    failed: list[dict[str, object]] = []
+    ip = _client_ip(request)
+    with closing(db.get_conn()) as conn:
+        for resume_id in dict.fromkeys(body.ids):
+            if repo.resume_access(conn, user, resume_id) != "ok":
+                failed.append({"id": resume_id, "code": "NOT_FOUND", "message": "找不到這份履歷或沒有權限"})
+                continue
+            try:
+                archive_resume(conn, resume_id, body.reason, operator_id=user.id)
+            except StatusChangeError as err:
+                failed.append({"id": resume_id, "code": err.code, "message": err.message})
+                continue
+            log_access(conn, "archive", user_id=user.id, target_type="resume", target_id=resume_id, ip=ip)
+            succeeded.append(resume_id)
         conn.commit()
     return {"succeeded": succeeded, "failed": failed}
 
