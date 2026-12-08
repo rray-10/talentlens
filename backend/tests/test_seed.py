@@ -1,0 +1,86 @@
+from backend.db import get_conn, init_db
+from backend.seed import run
+from backend.seed.dataset import JOBS, PEOPLE, TEAMS
+
+
+def _counts(db_path):
+    conn = get_conn(db_path)
+    try:
+        return {
+            "jobs": conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],
+            "teams": conn.execute("SELECT COUNT(*) FROM teams").fetchone()[0],
+            "aliases": conn.execute("SELECT COUNT(*) FROM job_aliases").fetchone()[0],
+            "active_people": conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0],
+        }
+    finally:
+        conn.close()
+
+
+def test_load_creates_dataset_and_second_load_is_idempotent(db_path):
+    first = run.load(db_path)
+    assert len(first["issued"]) == len(PEOPLE)
+    counts = _counts(db_path)
+    assert counts["jobs"] == len(JOBS)
+    assert counts["teams"] == len(TEAMS)
+    assert counts["aliases"] == sum(len(j["aliases"]) for j in JOBS)
+
+    second = run.load(db_path)
+    assert second["issued"] == []  # 已存在的帳號不再產生新密碼
+    assert _counts(db_path) == counts
+
+
+def test_load_adopts_existing_job_and_fixes_its_fields(db_path):
+    init_db(db_path)
+    conn = get_conn(db_path)
+    conn.execute("INSERT INTO departments (name) VALUES ('測試部')")
+    conn.commit()
+    conn.close()
+    run.load(db_path)
+
+    conn = get_conn(db_path)
+    rd = conn.execute("SELECT id FROM departments WHERE name = '研發部'").fetchone()[0]
+    conn.execute("UPDATE jobs SET department_id = (SELECT id FROM departments WHERE name = '測試部'), team_id = NULL WHERE title = 'Java 後端工程師'")
+    conn.commit()
+    conn.close()
+
+    report = run.load(db_path)
+    assert "職缺：Java 後端工程師" in report["existing"]
+    conn = get_conn(db_path)
+    restored = conn.execute("SELECT department_id FROM jobs WHERE title = 'Java 後端工程師'").fetchone()[0]
+    conn.close()
+    assert restored == rd
+
+
+def test_clear_removes_jobs_and_teams_and_deactivates_people(db_path):
+    run.load(db_path)
+    report = run.clear(db_path)
+
+    assert any(label.startswith("職缺：") for label in report["removed"])
+    counts = _counts(db_path)
+    assert counts["jobs"] == 0
+    assert counts["teams"] == 0
+    assert counts["aliases"] == 0
+    assert counts["active_people"] == 0
+
+
+def test_load_after_clear_restores_dataset(db_path):
+    run.load(db_path)
+    run.clear(db_path)
+    report = run.load(db_path)
+
+    assert report["issued"] == []  # 帳號被停用後會重新啟用，不另外發密碼
+    assert _counts(db_path)["jobs"] == len(JOBS)
+    assert _counts(db_path)["active_people"] == len(PEOPLE)
+
+
+def test_clear_keeps_job_that_has_resumes(db_path):
+    run.load(db_path)
+    conn = get_conn(db_path)
+    job_id = conn.execute("SELECT id FROM jobs WHERE title = 'Java 後端工程師'").fetchone()[0]
+    conn.execute("INSERT INTO resumes (received_at, job_id) VALUES ('2026-12-08 10:00:00', ?)", (job_id,))
+    conn.commit()
+    conn.close()
+
+    report = run.clear(db_path)
+    assert any("Java 後端工程師" in label for label in report["skipped"])
+    assert _counts(db_path)["jobs"] == 1

@@ -1,49 +1,100 @@
--- 履歷信件篩選管理系統（SQLite）schema v2
--- 依據：需求規格書 v0.1、元件邏輯規格（工程實作版）、分工表第二版、組員開發手冊
--- 頁面：P00–P07、P09、P10（MVP 無 P08）
+-- 履歷信件篩選管理系統（SQLite）基準結構 v3
+-- 依據：需求規格書 v0.1、元件邏輯規格、分工表第二版、組員開發手冊、docs/ARCHITECTURE.md 第 22 節（資料表合約）
 --
--- 與 v1 的差異（對照原 schema.sql）
---   必補
---   1. 已讀為全體共用（任一人開過即已讀）：resumes.is_read、emails.is_read；新的追問信進來時觸發器把履歷改回未讀
---   2. 非應徵信只記 Message-ID：新增 processed_messages（所有信件去重與重試都記在這裡）
---   3. 新增 resumes.experience_min_years（年資下限，供 P03 年資篩選）
---   4. 新增 resumes.imported_by、imported_at（US-17 匯入信件）
---   5. 新增 resumes.archived_by；status_history 加 event（建立／狀態變更／封存／還原）與 note
---   6. 新增 sessions（閒置 30 分鐘、停用與重設密碼後 Session 失效）
---   7. parse_status 拆成 completeness、parse_failed、needs_manual_fill
---   8. jobs.title 改為 UNIQUE，最多 50 字
---   建議
---   - 狀態紀錄的操作人：UPDATE resumes 時一併寫入 updated_by，由觸發器寫進 status_history
---   - 希望待遇：保留原文，另存 salary_negotiable、expected_salary_amount
---   - 來源管道限定 6 個值；jobs.recruiter_id 必須是啟用中的招募專員
---   - forwards 加 batch_id；轉寄收件人必須是啟用中的用人主管
---   - 建立 platform_code 索引；emails 拆 body_text／body_html，另存 raw_path
---   - 時間一律存台北時間（UTC+8，無日光節約）；預設值用 datetime('now','+8 hours')，不受伺服器時區影響
---   - 新增 resume_field_edits（US-08，P1）
---   - 檢視表 v_resume_list、v_archived_list、v_manager_resumes
---   - users 不可刪除；系統至少保留 1 位啟用中的管理員；仍負責職缺的招募專員不可停用或改角色
---   移除
---   - audit_logs 與兩個唯讀觸發器（原 P08 操作紀錄）：本次 MVP 不做
---
--- 時間格式約定：TEXT 'YYYY-MM-DD HH:MM:SS'，台北時間。信件 Date 標頭由程式轉成台北時間後寫入。
+-- 用途：新環境以本檔建表（backend/db.py 的 init_db）。本檔即 v3 的完整內容，
+--       之後的結構變更一律以 backend/migrations/ 新增編號檔案（從 0004 開始），不改本檔。
+-- 時間：TEXT 'YYYY-MM-DD HH:MM:SS'，台北時間（UTC+8）。預設值用 datetime('now','+8 hours')。
+-- 版本：本檔結尾設定 PRAGMA user_version = 3。
 
 PRAGMA foreign_keys = ON;
+
+-- ============================================================
+-- 組織：部門（固定）→ 組別（可選）
+-- ============================================================
+CREATE TABLE departments (
+    id        INTEGER PRIMARY KEY,
+    name      TEXT NOT NULL UNIQUE CHECK (length(trim(name)) BETWEEN 1 AND 50 AND name = trim(name)),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))
+);
+
+-- 目前已知的部門；其餘待 PM 確認後以新 migration 補上（見 ARCHITECTURE.md 第 21 節）
+INSERT INTO departments (name) VALUES ('研發部'), ('營運部'), ('人資部'), ('業務部'), ('行政部');
+
+-- 組別屬於某個部門（例如 研發部 → 後端組、前端組、設計組）。公司沒有組別時，此表為空。
+CREATE TABLE teams (
+    id            INTEGER PRIMARY KEY,
+    department_id INTEGER NOT NULL REFERENCES departments(id),
+    name          TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 50 AND name = trim(name)),
+    is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
+    UNIQUE (department_id, name)
+);
 
 -- ============================================================
 -- 帳號與 Session（P01、P06）
 -- ============================================================
 CREATE TABLE users (
-    id            INTEGER PRIMARY KEY,
-    name          TEXT NOT NULL,
-    email         TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (email = lower(trim(email))),
-    password_hash TEXT NOT NULL,                        -- bcrypt／Argon2
-    role          TEXT NOT NULL CHECK (role IN ('admin','recruiter','manager')),
-    department    TEXT,                                 -- 用人主管必填
-    is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
-    last_login_at TEXT,
-    created_at    TEXT NOT NULL DEFAULT (datetime('now','+8 hours')),
-    CHECK (role <> 'manager' OR (department IS NOT NULL AND trim(department) <> ''))
+    id                 INTEGER PRIMARY KEY,
+    name               TEXT NOT NULL,
+    email              TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (email = lower(trim(email))),
+    password_hash      TEXT NOT NULL,                       -- bcrypt
+    role               TEXT NOT NULL CHECK (role IN ('admin','recruiter','manager')),
+    department_id      INTEGER REFERENCES departments(id),  -- 僅用人主管，必填
+    team_id            INTEGER REFERENCES teams(id),        -- 僅用人主管，可選；須屬於 department_id
+    is_active          INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
+    last_login_at      TEXT,
+    created_at         TEXT NOT NULL DEFAULT (datetime('now','+8 hours')),
+    failed_login_count INTEGER NOT NULL DEFAULT 0 CHECK (failed_login_count >= 0),
+    locked_until       TEXT,
+    CHECK (role = 'manager' OR (department_id IS NULL AND team_id IS NULL)),
+    CHECK (role <> 'manager' OR department_id IS NOT NULL)
 );
+
+-- 用人主管的部門必須是啟用中的部門
+CREATE TRIGGER users_department_active_ins BEFORE INSERT ON users
+WHEN NEW.department_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM departments WHERE id = NEW.department_id AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '部門不存在或已停用'); END;
+
+CREATE TRIGGER users_department_active_upd BEFORE UPDATE OF department_id ON users
+WHEN NEW.department_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM departments WHERE id = NEW.department_id AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '部門不存在或已停用'); END;
+
+-- 組別必須屬於該主管的部門，且啟用中
+CREATE TRIGGER users_team_matches_ins BEFORE INSERT ON users
+WHEN NEW.team_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM teams WHERE id = NEW.team_id AND department_id = NEW.department_id AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '組別不屬於所選部門或已停用'); END;
+
+CREATE TRIGGER users_team_matches_upd BEFORE UPDATE OF team_id, department_id ON users
+WHEN NEW.team_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM teams WHERE id = NEW.team_id AND department_id = NEW.department_id AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '組別不屬於所選部門或已停用'); END;
+
+-- 帳號不提供刪除，只能停用（保留轉寄與狀態紀錄）
+CREATE TRIGGER users_no_delete BEFORE DELETE ON users
+BEGIN SELECT RAISE(ABORT, '帳號不可刪除，只能停用'); END;
+
+-- 系統至少保留 1 位啟用中的系統管理員
+CREATE TRIGGER users_keep_one_admin BEFORE UPDATE OF role, is_active ON users
+WHEN OLD.role = 'admin' AND OLD.is_active = 1
+ AND (NEW.role <> 'admin' OR NEW.is_active = 0)
+ AND (SELECT count(*) FROM users WHERE role = 'admin' AND is_active = 1) <= 1
+BEGIN SELECT RAISE(ABORT, '系統至少要保留 1 位啟用中的系統管理員'); END;
+
+-- 仍負責職缺（招募）的招募專員不可停用或改角色
+CREATE TRIGGER users_recruiter_has_jobs BEFORE UPDATE OF role, is_active ON users
+WHEN OLD.role = 'recruiter'
+ AND (NEW.role <> 'recruiter' OR NEW.is_active = 0)
+ AND EXISTS (SELECT 1 FROM jobs WHERE recruiter_id = OLD.id)
+BEGIN SELECT RAISE(ABORT, '此帳號仍負責職缺，請先到「職缺與負責人」更換負責人'); END;
+
+-- 仍是職缺用人主管的主管不可停用或改角色
+CREATE TRIGGER users_manager_has_jobs BEFORE UPDATE OF role, is_active ON users
+WHEN OLD.role = 'manager'
+ AND (NEW.role <> 'manager' OR NEW.is_active = 0)
+ AND EXISTS (SELECT 1 FROM jobs WHERE hiring_manager_id = OLD.id)
+BEGIN SELECT RAISE(ABORT, '此主管仍是職缺的用人主管，請先到「職缺與負責人」更換用人主管'); END;
 
 -- 伺服器端 Session：閒置 30 分鐘以 last_seen_at 判斷；停用、重設密碼時全部撤銷
 CREATE TABLE sessions (
@@ -58,31 +109,13 @@ CREATE TABLE sessions (
 );
 CREATE INDEX idx_sessions_user ON sessions (user_id, revoked_at);
 
--- 帳號不提供刪除，只能停用（保留轉寄與狀態紀錄）
-CREATE TRIGGER users_no_delete BEFORE DELETE ON users
-BEGIN SELECT RAISE(ABORT, '帳號不可刪除，只能停用'); END;
-
--- 系統至少保留 1 位啟用中的系統管理員
-CREATE TRIGGER users_keep_one_admin BEFORE UPDATE OF role, is_active ON users
-WHEN OLD.role = 'admin' AND OLD.is_active = 1
- AND (NEW.role <> 'admin' OR NEW.is_active = 0)
- AND (SELECT count(*) FROM users WHERE role = 'admin' AND is_active = 1) <= 1
-BEGIN SELECT RAISE(ABORT, '系統至少要保留 1 位啟用中的系統管理員'); END;
-
--- 仍負責職缺的招募專員不可停用或改角色（後端回 409）
-CREATE TRIGGER users_recruiter_has_jobs BEFORE UPDATE OF role, is_active ON users
-WHEN OLD.role = 'recruiter'
- AND (NEW.role <> 'recruiter' OR NEW.is_active = 0)
- AND EXISTS (SELECT 1 FROM jobs WHERE recruiter_id = OLD.id)
-BEGIN SELECT RAISE(ABORT, '此帳號仍負責職缺，請先到「職缺與負責人」更換負責人'); END;
-
--- 停用、重設密碼後該帳號所有 Session 失效
 CREATE TRIGGER users_deactivated_revoke AFTER UPDATE OF is_active ON users
 WHEN OLD.is_active = 1 AND NEW.is_active = 0
 BEGIN
     UPDATE sessions SET revoked_at = datetime('now','+8 hours'), revoke_reason = '停用'
     WHERE user_id = NEW.id AND revoked_at IS NULL;
 END;
+
 CREATE TRIGGER users_password_reset_revoke AFTER UPDATE OF password_hash ON users
 WHEN OLD.password_hash <> NEW.password_hash
 BEGIN
@@ -90,43 +123,106 @@ BEGIN
     WHERE user_id = NEW.id AND revoked_at IS NULL;
 END;
 
+-- 存取紀錄：只能新增；保留兩年內不可刪除，超過兩年的由程式清除（core/access_log.py）
+CREATE TABLE access_logs (
+    id          INTEGER PRIMARY KEY,
+    occurred_at TEXT NOT NULL,                              -- 由程式以台北時間寫入
+    action      TEXT NOT NULL CHECK (action IN (
+                    'login_success','login_failed','login_locked',
+                    'logout','idle_logout',
+                    'view_resume','download_attachment','export_pdf',
+                    'archive','restore','permanent_delete','assign_job',
+                    'account_create','account_update','account_disable',
+                    'password_reset','unlock')),
+    user_id     INTEGER REFERENCES users(id),               -- 登入失敗且帳號不存在時為 NULL
+    target_type TEXT,                                       -- 例如 'resume'、'account'、'job'
+    target_id   INTEGER,
+    ip          TEXT                                        -- 來源 IP，供 IP 限制計算
+);
+CREATE INDEX idx_access_logs_ip   ON access_logs (ip, action, occurred_at);
+CREATE INDEX idx_access_logs_user ON access_logs (user_id, occurred_at);
+
+CREATE TRIGGER access_logs_no_update BEFORE UPDATE ON access_logs
+BEGIN SELECT RAISE(ABORT, '存取紀錄不可修改'); END;
+
+CREATE TRIGGER access_logs_no_delete BEFORE DELETE ON access_logs
+WHEN OLD.occurred_at >= datetime('now', '+8 hours', '-2 years')
+BEGIN SELECT RAISE(ABORT, '存取紀錄保存兩年內不可刪除'); END;
+
 -- ============================================================
--- 職缺與負責人（P07）
+-- 職缺（P07）：部門（必填）、組別（可選）、招募負責人、用人主管
 -- ============================================================
 CREATE TABLE jobs (
-    id           INTEGER PRIMARY KEY,
-    title        TEXT NOT NULL UNIQUE CHECK (length(title) BETWEEN 1 AND 50),
-    department   TEXT NOT NULL,
-    recruiter_id INTEGER NOT NULL REFERENCES users(id),
-    is_open      INTEGER NOT NULL DEFAULT 1 CHECK (is_open IN (0,1)),
-    created_at   TEXT NOT NULL DEFAULT (datetime('now','+8 hours'))
+    id                INTEGER PRIMARY KEY,
+    title             TEXT NOT NULL UNIQUE CHECK (length(title) BETWEEN 1 AND 50),
+    department_id     INTEGER NOT NULL REFERENCES departments(id),
+    team_id           INTEGER REFERENCES teams(id),          -- 可選；須屬於 department_id
+    recruiter_id      INTEGER NOT NULL REFERENCES users(id), -- 負責招募（招募專員）
+    hiring_manager_id INTEGER NOT NULL REFERENCES users(id), -- 用人主管：轉寄的預設收件人
+    is_open           INTEGER NOT NULL DEFAULT 1 CHECK (is_open IN (0,1)),
+    created_at        TEXT NOT NULL DEFAULT (datetime('now','+8 hours'))
 );
 
--- 負責人必須是啟用中的招募專員
+-- 負責招募必須是啟用中的招募專員
 CREATE TRIGGER jobs_recruiter_role_ins BEFORE INSERT ON jobs
 WHEN NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.recruiter_id AND role = 'recruiter' AND is_active = 1)
-BEGIN SELECT RAISE(ABORT, '負責人必須是啟用中的招募專員'); END;
+BEGIN SELECT RAISE(ABORT, '負責招募必須是啟用中的招募專員'); END;
+
 CREATE TRIGGER jobs_recruiter_role_upd BEFORE UPDATE OF recruiter_id ON jobs
 WHEN NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.recruiter_id AND role = 'recruiter' AND is_active = 1)
-BEGIN SELECT RAISE(ABORT, '負責人必須是啟用中的招募專員'); END;
+BEGIN SELECT RAISE(ABORT, '負責招募必須是啟用中的招募專員'); END;
 
--- 平台職缺名稱對照：同一組「來源＋原文」只能對到一個職缺
+-- 用人主管必須是啟用中的用人主管
+CREATE TRIGGER jobs_hiring_manager_ins BEFORE INSERT ON jobs
+WHEN NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.hiring_manager_id AND role = 'manager' AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '用人主管必須是啟用中的用人主管'); END;
+
+CREATE TRIGGER jobs_hiring_manager_upd BEFORE UPDATE OF hiring_manager_id ON jobs
+WHEN NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.hiring_manager_id AND role = 'manager' AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '用人主管必須是啟用中的用人主管'); END;
+
+-- 職缺的部門必須啟用中
+CREATE TRIGGER jobs_department_active_ins BEFORE INSERT ON jobs
+WHEN NOT EXISTS (SELECT 1 FROM departments WHERE id = NEW.department_id AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '部門不存在或已停用'); END;
+
+CREATE TRIGGER jobs_department_active_upd BEFORE UPDATE OF department_id ON jobs
+WHEN NOT EXISTS (SELECT 1 FROM departments WHERE id = NEW.department_id AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '部門不存在或已停用'); END;
+
+-- 職缺的組別必須屬於同一部門，且啟用中
+CREATE TRIGGER jobs_team_matches_ins BEFORE INSERT ON jobs
+WHEN NEW.team_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM teams WHERE id = NEW.team_id AND department_id = NEW.department_id AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '組別不屬於所選部門或已停用'); END;
+
+CREATE TRIGGER jobs_team_matches_upd BEFORE UPDATE OF team_id, department_id ON jobs
+WHEN NEW.team_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM teams WHERE id = NEW.team_id AND department_id = NEW.department_id AND is_active = 1)
+BEGIN SELECT RAISE(ABORT, '組別不屬於所選部門或已停用'); END;
+
+-- 平台職缺名稱對照：同一組「來源＋原文」只能對到一個職缺；normalized_title 由程式產生（規則見 ARCHITECTURE.md 第 22.4 節）
 CREATE TABLE job_aliases (
-    id             INTEGER PRIMARY KEY,
-    job_id         INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-    source         TEXT NOT NULL CHECK (source IN ('A 人力銀行','B 人力銀行','C 打工平台','D 人才網','內推','自行投遞')),
-    platform_title TEXT NOT NULL CHECK (platform_title = trim(platform_title) AND platform_title <> ''),
+    id               INTEGER PRIMARY KEY,
+    job_id           INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    source           TEXT NOT NULL CHECK (source IN ('A 人力銀行','B 人力銀行','C 打工平台','D 人才網','內推','自行投遞')),
+    platform_title   TEXT NOT NULL CHECK (platform_title = trim(platform_title) AND platform_title <> ''),
+    normalized_title TEXT NOT NULL,
     UNIQUE (source, platform_title)
 );
+CREATE INDEX idx_job_aliases_norm ON job_aliases (normalized_title);
 
 -- ============================================================
 -- 履歷（P03–P05）
--- 解析欄位 NULL = 未解析；job_id NULL = 未分類
--- 負責 HR 一律由 jobs.recruiter_id 取得，更換負責人即自動生效
+-- job_id NULL = 待指派（找不到對應職缺，人資佇列處理）；解析欄位 NULL = 未解析
+-- 負責招募與用人主管一律由 jobs 取得，更換後立即生效
 -- ============================================================
 CREATE TABLE resumes (
     id                 INTEGER PRIMARY KEY,
-    job_id             INTEGER REFERENCES jobs(id),
+    job_id             INTEGER REFERENCES jobs(id),          -- NULL = 待指派
+    suggested_job_id   INTEGER REFERENCES jobs(id),          -- 待指派時系統猜測的職缺（僅供人資參考）
+    job_assigned_by    INTEGER REFERENCES users(id),         -- 人工指派者（NULL = 系統對應或尚未指派）
+    job_assigned_at    TEXT,
     duplicate_of       INTEGER REFERENCES resumes(id) ON DELETE SET NULL,
     status             TEXT NOT NULL DEFAULT '待篩選'
                        CHECK (status IN ('待篩選','已轉寄主管','面試中','未錄取','已錄取')),
@@ -134,25 +230,25 @@ CREATE TABLE resumes (
     completeness       TEXT CHECK (completeness IN ('完整','部分')),   -- C 打工平台、D 人才網為「部分」
     parse_failed       INTEGER NOT NULL DEFAULT 0 CHECK (parse_failed IN (0,1)),
     needs_manual_fill  INTEGER NOT NULL DEFAULT 0 CHECK (needs_manual_fill IN (0,1)),  -- 自行投遞「待人工補填」
-    is_read            INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0,1)),  -- 0 未讀（列表粗體）；任一人開啟詳情即設為 1
-    received_at        TEXT NOT NULL,                   -- 信件 Date 標頭（台北時間）
+    is_read            INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0,1)),  -- 任一人開啟詳情即設為 1
+    received_at        TEXT NOT NULL,                        -- 信件 Date 標頭（台北時間）
     -- 進件方式：兩欄皆 NULL = 自動收信
     imported_by        INTEGER REFERENCES users(id),
     imported_at        TEXT,
     -- 來源
     source             TEXT CHECK (source IN ('A 人力銀行','B 人力銀行','C 打工平台','D 人才網','內推','自行投遞')),
-    platform_title     TEXT,
+    platform_title     TEXT,                                 -- 原文（依來源保留，用於別名比對）
     applied_at         TEXT,
     platform_code      TEXT,
-    referrer           TEXT,                            -- 內推：姓名與部門；同事轉寄：轉寄人
+    referrer           TEXT,                                 -- 內推：姓名與部門；同事轉寄：轉寄人
     -- 基本資料（性別、年齡、出生日期、身高體重、婚姻、兵役一律不存）
     name               TEXT, english_name TEXT,
     email              TEXT CHECK (email IS NULL OR email = lower(email)),
-    phone              TEXT CHECK (phone IS NULL OR (length(phone) = 10 AND phone GLOB '09[0-9]*')),
+    phone              TEXT CHECK (phone IS NULL OR (phone NOT GLOB '*[^0-9]*' AND substr(phone, 1, 1) = '0' AND length(phone) BETWEEN 9 AND 10)),  -- 只存數字，手機（09）或市話（0 開頭，9–10 碼）；國外號碼暫不支援
     residence          TEXT, nationality TEXT, employment_status TEXT,
     -- 求職條件
     work_type          TEXT CHECK (work_type IN ('全職','兼職','實習')),
-    expected_salary    TEXT,                            -- 原文
+    expected_salary    TEXT,                                 -- 原文
     salary_negotiable  INTEGER CHECK (salary_negotiable IN (0,1)),
     expected_salary_amount INTEGER CHECK (expected_salary_amount >= 0),   -- 月薪（元）
     available_date     TEXT, desired_location TEXT, available_shifts TEXT, contact_time TEXT,
@@ -160,8 +256,8 @@ CREATE TABLE resumes (
     school             TEXT, major TEXT, degree TEXT, graduation_year INTEGER,
     other_education    TEXT,
     -- 經歷
-    experience_range   TEXT,                            -- 顯示用，如「3~4年」
-    experience_min_years INTEGER CHECK (experience_min_years BETWEEN 0 AND 60),   -- 篩選用
+    experience_range   TEXT,                                 -- 顯示用，如「3~4年」
+    experience_min_years INTEGER CHECK (experience_min_years BETWEEN 0 AND 60),   -- 篩選用（只算正職）
     -- 能力
     certificates       TEXT, driving_license TEXT, links TEXT,
     -- 文字
@@ -176,10 +272,12 @@ CREATE TABLE resumes (
     CHECK ((archived_at IS NULL) = (archive_reason IS NULL)),
     CHECK ((archived_at IS NULL) = (archived_by IS NULL)),
     CHECK ((imported_by IS NULL) = (imported_at IS NULL)),
+    CHECK ((job_assigned_by IS NULL) = (job_assigned_at IS NULL)),
     CHECK (parse_failed = 0 OR completeness IS NULL)
 );
 CREATE INDEX idx_resumes_list     ON resumes (archived_at, status, received_at);
 CREATE INDEX idx_resumes_job      ON resumes (job_id);
+CREATE INDEX idx_resumes_pending  ON resumes (received_at) WHERE job_id IS NULL;
 CREATE INDEX idx_resumes_archived ON resumes (archived_at) WHERE archived_at IS NOT NULL;
 CREATE INDEX idx_resumes_exp      ON resumes (experience_min_years);
 CREATE INDEX idx_resumes_failed   ON resumes (parse_failed) WHERE parse_failed = 1;
@@ -192,7 +290,7 @@ CREATE TABLE work_experiences (
     id           INTEGER PRIMARY KEY,
     resume_id    INTEGER NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
     company      TEXT, title TEXT,
-    start_month  TEXT, end_month TEXT,                  -- YYYY-MM
+    start_month  TEXT, end_month TEXT,                      -- YYYY-MM
     is_current   INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0,1)),
     industry     TEXT, company_size TEXT, description TEXT
 );
@@ -216,7 +314,6 @@ CREATE TABLE resume_languages (
 -- 信件、附件、收信處理紀錄
 -- ============================================================
 -- 每封處理過的信都記一筆（含非應徵信），以 Message-ID 去重，並記錄重試
--- 信件沒有 Message-ID 時，由程式以「寄件人＋Date＋主旨」的雜湊代替
 CREATE TABLE processed_messages (
     message_id   TEXT PRIMARY KEY,
     kind         TEXT NOT NULL CHECK (kind IN ('應徵','追問','非應徵信','處理失敗')),
@@ -238,11 +335,11 @@ CREATE TABLE emails (
     subject     TEXT,
     sender      TEXT NOT NULL,
     body_text   TEXT,
-    body_html   TEXT,                                   -- 顯示前必須消毒，不載入外部資源
-    raw_path    TEXT,                                   -- 原始 .eml 存放路徑（不可公開存取）
-    received_at TEXT NOT NULL,                          -- 信件 Date 標頭（台北時間）
-    ingested_at TEXT NOT NULL DEFAULT (datetime('now','+8 hours')),   -- 進入系統的時間
-    is_read     INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0,1)),  -- 追問信未讀時 P04 信件紀錄標「新」；切到「原始信件」分頁即設為 1
+    body_html   TEXT,                                       -- 顯示前必須消毒，不載入外部資源
+    raw_path    TEXT,                                       -- 原始 .eml 存放路徑（不可公開存取）
+    received_at TEXT NOT NULL,                              -- 信件 Date 標頭（台北時間）
+    ingested_at TEXT NOT NULL DEFAULT (datetime('now','+8 hours')),
+    is_read     INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0,1)),
     imported_by INTEGER REFERENCES users(id)
 );
 CREATE INDEX idx_emails_resume ON emails (resume_id, kind, ingested_at);
@@ -256,9 +353,9 @@ CREATE TABLE attachments (
     id        INTEGER PRIMARY KEY,
     email_id  INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,
     file_name TEXT NOT NULL,
-    file_path TEXT NOT NULL,                            -- 不可公開存取，經需登入的下載 API 讀取
+    file_path TEXT NOT NULL,                                -- 不可公開存取，經需登入的下載 API 讀取
     mime_type TEXT,
-    file_size INTEGER CHECK (file_size <= 10485760),    -- 單檔上限 10 MB
+    file_size INTEGER CHECK (file_size <= 10485760),        -- 單檔上限 10 MB
     CHECK (lower(file_name) LIKE '%.pdf' OR lower(file_name) LIKE '%.docx')
 );
 CREATE INDEX idx_attachments_email ON attachments (email_id);
@@ -275,13 +372,12 @@ CREATE TABLE notes (
 );
 CREATE INDEX idx_notes_resume ON notes (resume_id, created_at);
 
--- 狀態紀錄：建立、狀態變更、封存、還原都寫在這裡，由觸發器產生
--- 封存與還原時 old_status = new_status = 當時狀態，note 存封存原因
+-- 履歷歷程：建立、狀態變更、封存、還原、指派職缺都寫在這裡，由觸發器產生
 CREATE TABLE status_history (
     id          INTEGER PRIMARY KEY,
     resume_id   INTEGER NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
-    event       TEXT NOT NULL CHECK (event IN ('建立','狀態變更','封存','還原')),
-    operator_id INTEGER REFERENCES users(id),          -- NULL = 系統
+    event       TEXT NOT NULL CHECK (event IN ('建立','狀態變更','封存','還原','指派')),
+    operator_id INTEGER REFERENCES users(id),               -- NULL = 系統
     old_status  TEXT,
     new_status  TEXT NOT NULL,
     note        TEXT,
@@ -313,7 +409,7 @@ CREATE TRIGGER forwards_recipient_role BEFORE INSERT ON forwards
 WHEN NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.recipient_id AND role = 'manager' AND is_active = 1)
 BEGIN SELECT RAISE(ABORT, '收件人必須是啟用中的用人主管'); END;
 
--- US-08（P1）解析欄位修改紀錄；MVP 中 admin 改「未分類」的應徵職缺也記在這裡（field = 'job_id'）
+-- 解析欄位修改紀錄（US-08，P1）
 CREATE TABLE resume_field_edits (
     id         INTEGER PRIMARY KEY,
     resume_id  INTEGER NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
@@ -341,7 +437,6 @@ CREATE TRIGGER resume_archived_status_lock BEFORE UPDATE OF status ON resumes
 WHEN OLD.status <> NEW.status AND OLD.archived_at IS NOT NULL AND NEW.archived_at IS NOT NULL
 BEGIN SELECT RAISE(ABORT, '已封存的履歷不可變更狀態，請先還原'); END;
 
--- 狀態紀錄：操作人取 updated_by（封存取 archived_by）；建立時取 imported_by（NULL = 系統收信）
 CREATE TRIGGER resume_created AFTER INSERT ON resumes
 BEGIN
     INSERT INTO status_history (resume_id, event, operator_id, new_status)
@@ -369,13 +464,24 @@ BEGIN
     VALUES (NEW.id, '還原', NEW.updated_by, NEW.status, NEW.status, OLD.archive_reason);
 END;
 
+-- 指派職缺（待指派 → 有職缺，或改派）寫入歷程
+CREATE TRIGGER resume_job_assigned AFTER UPDATE OF job_id ON resumes
+WHEN OLD.job_id IS NOT NEW.job_id
+BEGIN
+    INSERT INTO status_history (resume_id, event, operator_id, old_status, new_status, note)
+    VALUES (NEW.id, '指派', NEW.job_assigned_by, NEW.status, NEW.status,
+            '職缺 #' || COALESCE(CAST(NEW.job_id AS TEXT), '（待指派）'));
+END;
+
 -- ============================================================
 -- 檢視表
 -- ============================================================
--- 列表共用欄位（P03、P05）；skills 供關鍵字搜尋
+-- 列表共用欄位（P03、P05）；job_title 為「待指派」時表示尚未對應職缺
 CREATE VIEW v_resume_base AS
 SELECT r.id, r.received_at, r.name, r.email, r.job_id,
-       COALESCE(j.title, '未分類') AS job_title, r.source,
+       COALESCE(j.title, '待指派') AS job_title,
+       j.department_id, j.team_id, j.hiring_manager_id,
+       r.suggested_job_id, r.source,
        r.school, r.major, r.degree, r.experience_range, r.experience_min_years,
        r.status, j.recruiter_id, u.name AS recruiter,
        r.completeness, r.parse_failed, r.needs_manual_fill, r.is_read, r.duplicate_of,
@@ -385,7 +491,7 @@ FROM resumes r
 LEFT JOIN jobs  j ON j.id = r.job_id
 LEFT JOIN users u ON u.id = j.recruiter_id;
 
--- P03 履歷列表（未封存）
+-- P03 履歷列表（未封存、已對應職缺；待指派另見 v_pending_assignment）
 CREATE VIEW v_resume_list AS
 SELECT * FROM v_resume_base WHERE archived_at IS NULL;
 
@@ -393,7 +499,14 @@ SELECT * FROM v_resume_base WHERE archived_at IS NULL;
 CREATE VIEW v_archived_list AS
 SELECT * FROM v_resume_base WHERE archived_at IS NOT NULL;
 
+-- 待指派佇列（人資使用）：未封存、尚未對應職缺
+CREATE VIEW v_pending_assignment AS
+SELECT * FROM v_resume_base WHERE archived_at IS NULL AND job_id IS NULL;
+
 -- 用人主管可見的履歷：只有成功轉寄給自己的
 CREATE VIEW v_manager_resumes AS
 SELECT DISTINCT recipient_id AS manager_id, resume_id
 FROM forwards WHERE result = '成功';
+
+-- 基準版本：之後的 migration 從 0004 開始
+PRAGMA user_version = 3;
