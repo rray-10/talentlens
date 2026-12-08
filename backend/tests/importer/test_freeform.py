@@ -239,3 +239,88 @@ def test_failed_ai_is_filled_later_without_overwriting_hr_edits(conn: sqlite3.Co
     assert row["residence"] == "HR 手動填的地址"  # HR 填過的不覆蓋
     assert conn.execute("SELECT COUNT(*) FROM work_experiences WHERE resume_id = ?", (first.resume_id,)).fetchone()[0] == 1
     assert store.reparse_failed(conn, client=FakeClient(AI_REPLY)) == []  # 已補好的不再處理
+
+
+def _ok(text: str = '{"ok": true}'):
+    import httpx
+
+    return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}}]})
+
+
+def test_gemini_falls_back_to_next_model_when_busy() -> None:
+    import httpx
+
+    from backend.features.importer.llm import GeminiClient
+
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        model = request.url.path.split("/models/")[1].split(":")[0]
+        seen.append(model)
+        return _ok() if model == "backup" else httpx.Response(503)
+
+    client = GeminiClient("k", model="busy, backup", http=httpx.Client(transport=httpx.MockTransport(handler)),
+                          sleep=lambda s: None)
+    assert client.extract_json("s", "u") == {"ok": True}
+    assert seen == ["busy", "busy", "busy", "backup"]  # 第一個重試 3 次才換
+    assert client.last_model == "backup"
+
+
+def test_gemini_404_skips_without_retry() -> None:
+    import httpx
+
+    from backend.features.importer.llm import GeminiClient
+
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        model = request.url.path.split("/models/")[1].split(":")[0]
+        seen.append(model)
+        return httpx.Response(404) if model == "gone" else _ok()
+
+    client = GeminiClient("k", model=["gone", "fine"], http=httpx.Client(transport=httpx.MockTransport(handler)),
+                          sleep=lambda s: None)
+    client.extract_json("s", "u")
+    assert seen == ["gone", "fine"]
+
+
+def test_gemini_all_models_fail_lists_each_reason() -> None:
+    import httpx
+    import pytest
+
+    from backend.features.importer.llm import GeminiClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429 if "a-model" in request.url.path else 503)
+
+    client = GeminiClient("k", model="a-model,b-model", http=httpx.Client(transport=httpx.MockTransport(handler)),
+                          sleep=lambda s: None)
+    with pytest.raises(LLMError) as info:
+        client.extract_json("s", "u")
+    assert "a-model 回應 429" in str(info.value) and "b-model 回應 503" in str(info.value)
+
+
+def test_gemini_bad_request_does_not_try_other_models() -> None:
+    import httpx
+    import pytest
+
+    from backend.features.importer.llm import GeminiClient
+
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(400)
+
+    client = GeminiClient("k", model="x,y", http=httpx.Client(transport=httpx.MockTransport(handler)),
+                          sleep=lambda s: None)
+    with pytest.raises(LLMError, match="400"):
+        client.extract_json("s", "u")
+    assert calls["n"] == 1
+
+
+def test_parse_models() -> None:
+    from backend.features.importer.llm import parse_models
+
+    assert parse_models(" a, b ,a,, ") == ["a", "b"]
+    assert parse_models(None) == []

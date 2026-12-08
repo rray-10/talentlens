@@ -12,6 +12,9 @@ _FORWARD_SUBJECT = re.compile(r"^\s*(轉寄|FW|Fwd|FWD)\s*[:：]\s*", re.IGNOREC
 # Outlook 中文版的轉寄標頭：寄件者／寄件日期／收件者／主旨，包在 <hr> 之後的一段裡
 _HEADER_BLOCK = re.compile(r"<hr>\s*<p[^>]*>(?P<block>.*?寄件者:.*?)</p>\s*</div>", re.DOTALL)
 _FIELD = re.compile(r"<b>(?P<key>[^<:]+):</b>\s*(?P<value>.*?)(?=<br>|$)", re.DOTALL)
+# 純文字轉寄：「--- 轉寄郵件 ---」之後是原信摘要，第一行常是「寄件者：平台信箱」
+_PLAIN_MARKER = re.compile(r"^-{2,}\s*(轉寄郵件|轉寄的郵件|Forwarded message)\s*-{2,}\s*$", re.MULTILINE | re.IGNORECASE)
+_PLAIN_FIELD = re.compile(r"^\s*(寄件者|From|主旨|Subject)\s*[:：]\s*(.+?)\s*$", re.MULTILINE | re.IGNORECASE)
 _DATE = re.compile(r"(\d{4})年(\d{1,2})月(\d{1,2})日\s*(上午|下午)?\s*(\d{1,2}):(\d{2})")
 
 
@@ -33,8 +36,10 @@ def parse_chinese_datetime(text: str) -> datetime | None:
 
 def unwrap(mail: RawEmail) -> Forwarded | None:
     """是轉寄信就還原原信；不是（或格式認不出來）回傳 None。"""
-    if not _FORWARD_SUBJECT.match(mail.subject) or not mail.body_html:
+    if not _FORWARD_SUBJECT.match(mail.subject):
         return None
+    if not mail.body_html:
+        return _unwrap_plain(mail)
     header = _HEADER_BLOCK.search(mail.body_html)
     if not header:
         return None
@@ -51,5 +56,27 @@ def unwrap(mail: RawEmail) -> Forwarded | None:
         received_at=sent_at,
         body_html=original_html,
         body_text=html_to_text(original_html),
+    )
+    return Forwarded(original=original, forwarded_by=mail.sender)
+
+
+def _unwrap_plain(mail: RawEmail) -> Forwarded | None:
+    """純文字轉寄：寄件者取內文的「寄件者：」，主旨沒寫就用外層主旨去掉 FW:。原始投遞時間無從得知，用轉寄時間。"""
+    marker = _PLAIN_MARKER.search(mail.body_text or "")
+    if not marker:
+        return None
+    body = (mail.body_text or "")[marker.end():]
+    fields: dict[str, str] = {}
+    for match in _PLAIN_FIELD.finditer(body):
+        key = "寄件者" if match.group(1).lower() in ("寄件者", "from") else "主旨"
+        fields.setdefault(key, match.group(2))
+    if "寄件者" not in fields:
+        return None
+    original = replace(
+        mail,
+        sender=fields["寄件者"],
+        subject=fields.get("主旨") or _FORWARD_SUBJECT.sub("", mail.subject),
+        body_text=body,
+        body_html=None,
     )
     return Forwarded(original=original, forwarded_by=mail.sender)

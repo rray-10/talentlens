@@ -23,7 +23,7 @@ from .eml import RawEmail, read_eml
 from .forward import unwrap
 from .llm import LLMClient, default_client
 from .models import ParsedResume
-from .parsers import bank_a, bank_b, freeform, part_c, talent_d
+from .parsers import bank_a, bank_b, freeform, notice, part_c, talent_d
 
 RAW_DIR = "emails/raw"  # 相對於 data/（已在 .gitignore 排除）
 ATTACHMENT_DIR = "emails/attachments"
@@ -65,13 +65,30 @@ def _parse(mail: RawEmail, client: LLMClient | None) -> tuple[ParsedResume, dict
     """依來源選解析器。回傳（統一格式, 第 1 段原始欄位, 敏感欄位路徑）；不認得的格式回傳 None。"""
     if freeform.matches(mail.subject, mail.sender):  # 內推、自薦：交給 AI（沒有 AI 時照樣建檔）
         raw = freeform.extract_raw(mail)
-        return freeform.to_resume(raw, mail, client), raw.flat(), set()
+        return _guard(freeform.to_resume(raw, mail, client)), raw.flat(), set()
     for parser in PARSERS:
         if parser.matches(mail.subject, mail.sender) and mail.body_html:
             raw = parser.extract_raw(mail.body_html)
-            sensitive = parser.sensitive_paths(raw) if hasattr(parser, "sensitive_paths") else set(parser.SENSITIVE)
-            return parser.to_resume(raw, mail.received_at), raw.flat(), sensitive
+            resume = parser.to_resume(raw, mail.received_at)
+            if resume.name:
+                sensitive = parser.sensitive_paths(raw) if hasattr(parser, "sensitive_paths") else set(parser.SENSITIVE)
+                return _guard(resume), raw.flat(), sensitive
+            break  # 寄件者與主旨像舊版表格，但讀不到姓名：多半是新版的簡短通知，改用下面的方式
+    source = notice.source_of(mail.sender)
+    if source and mail.body_text:
+        resume = notice.to_resume(mail.body_text, source, mail.received_at)
+        if resume.name or resume.platform_title:
+            return _guard(resume), {}, set()
     return None
+
+
+def _guard(resume: ParsedResume) -> ParsedResume:
+    """防呆：讀不到姓名或應徵職缺，代表格式可能改了。不准存成「完整」，改標解析失敗交給 HR 確認。"""
+    missing = [label for label, value in (("姓名", resume.name), ("應徵職缺", resume.platform_title)) if not value]
+    if missing and not resume.parse_failed:
+        resume.parse_failed = True
+        resume.warnings.append(f"讀不到{'與'.join(missing)}，信件格式可能改版，請人工確認並補填")
+    return resume
 
 
 def match_job(conn: sqlite3.Connection, source: str, platform_title: str | None) -> int | None:
@@ -137,9 +154,11 @@ def _insert_resume(
         job_id=job_id,
         duplicate_of=duplicate_of,
         received_at=received_at,
-        completeness=None if resume.parse_failed else ("部分" if resume.source in ("C 打工平台", "D 人才網") else "完整"),
+        completeness=None if resume.parse_failed else (
+            "部分" if resume.manual_fill or resume.source in ("C 打工平台", "D 人才網") else "完整"
+        ),
         parse_failed=int(resume.parse_failed),
-        needs_manual_fill=1 if resume.source == "自行投遞" else 0,
+        needs_manual_fill=int(resume.source == "自行投遞" or resume.manual_fill or resume.parse_failed),
         imported_by=imported_by,
         imported_at=_now(conn) if imported_by else None,
     )
@@ -231,7 +250,7 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
     parsed = _parse(target, client)  # type: ignore[arg-type]
     if parsed is None:
         # 還沒有對應的解析器：不記錄，之後加上解析器重跑即可處理
-        return ImportResult(message_id, "不支援的格式")
+        return ImportResult(message_id, "不支援的格式", note=mail.subject)
     resume, sections, sensitive = parsed
     if forwarded and not resume.referrer:
         resume.referrer = forwarded.forwarded_by  # schema：同事轉寄時記轉寄人
