@@ -132,5 +132,5 @@ export function getReport(period: Period, jobIds: number[]): Promise<WeeklyRepor
 export function downloadReportPdf(period: Period, jobIds: number[]): Promise<Blob> {
   const params = new URLSearchParams({ start: period.start, end: period.end });
   jobIds.forEach((id) => params.append('job_ids', String(id)));
-  return apiDownload(`/dashboard/report.pdf?${params.toString()}`);
+  return apiDownload(`/dashboard/report.pdf?${params.toString()}`, 'application/pdf');
 }

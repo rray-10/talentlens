@@ -113,8 +113,11 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   throw new ApiError(response.status, error.code, error.message);
 }
 
-/** 下載二進位檔（例如週報 PDF）。錯誤處理與 apiRequest 相同。 */
-export async function apiDownload(path: string): Promise<Blob> {
+/**
+ * 下載二進位檔（例如週報 PDF）。錯誤處理與 apiRequest 相同。
+ * 會檢查回應的 Content-Type：拿到 HTML（例如 API 沒有接上、回到前端頁面）時直接報錯，不存成檔案。
+ */
+export async function apiDownload(path: string, expectedType: string): Promise<Blob> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`);
@@ -122,6 +125,10 @@ export async function apiDownload(path: string): Promise<Blob> {
     throw new ApiError(0, 'NETWORK_ERROR', '網路連線失敗');
   }
   if (response.ok) {
+    const type = response.headers.get('Content-Type') ?? '';
+    if (!type.includes(expectedType)) {
+      throw new ApiError(response.status, 'UNEXPECTED_CONTENT', 'API 回傳的不是檔案，請確認後端已啟動。');
+    }
     return response.blob();
   }
   const error = await readErrorBody(response);
