@@ -16,6 +16,7 @@ import { Brand } from '../../components/Brand';
 import { LoadingBlock } from '../../components/LoadingBlock';
 import { PageHeader } from '../../components/PageHeader';
 import { ThemeToggle } from '../../components/ThemeToggle';
+import { QuickLoginButtons } from '../../features/dev/QuickLoginButtons';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 
@@ -156,6 +157,8 @@ export function LoginPage() {
               {submitting ? '登入中…' : '登入'}
             </Button>
           </Form>
+
+          {import.meta.env.DEV ? <QuickLoginButtons /> : null}
 
           {AUTH_MODE === 'mock' ? (
             <Card size="small" title="開發用示範帳號（點選即自動填入）" style={{ marginTop: 24 }}>
