@@ -26,9 +26,10 @@ export function FunnelChart({ title, counts }: { title: string; counts: FunnelCo
           return (
             <div key={s.label} style={{ display: 'grid', gridTemplateColumns: '160px minmax(0, 1fr)', alignItems: 'center', gap: 12 }}>
               <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                <div>{s.label}</div>
-                <Typography.Text strong>{s.value} 筆</Typography.Text>
-                <Typography.Text type="secondary">（{formatRate(s.value === 0 && base === 0 ? null : pct)}）</Typography.Text>
+                <Typography.Text strong>{s.label}</Typography.Text>
+                <div className="tl-num">
+                  {s.value} 筆（{formatRate(s.value === 0 && base === 0 ? null : pct)}）
+                </div>
               </div>
               <div role="img" aria-label={`${s.label} ${s.value} 筆`} style={{ display: 'flex', justifyContent: 'center', minWidth: 0 }}>
                 <div
