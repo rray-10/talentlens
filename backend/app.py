@@ -1,4 +1,5 @@
 # 應用程式工廠（平台層，只有欣芮修改）。測試時可指定獨立的資料庫路徑。
+import os
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -14,6 +15,7 @@ from backend.features.org.router import router as org_router
 from backend.features.resumes.router import router as resumes_router
 from backend.features.jobs.router import router as jobs_router
 from backend.features.accounts.router import router as accounts_router
+from backend.features.auth.dev_login import router as dev_login_router
 from backend.features.auth.router import router as auth_router
 
 
@@ -38,4 +40,6 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     app.include_router(assign_router, prefix="/api")
     app.include_router(org_router, prefix="/api")
     app.include_router(resumes_router, prefix="/api")  # 阿崴：履歷列表與詳情
+    if os.environ.get("TL_DEV_QUICK_LOGIN", "1") != "0":  # 測試用快速登入預設開啟，設為 0 關閉；上線前移除
+        app.include_router(dev_login_router, prefix="/api")
     return app
