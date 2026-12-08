@@ -23,19 +23,19 @@ def make_db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     conn.executemany(
-        "INSERT INTO users (id, name, email, password_hash, role, department, is_active) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO users (id, name, email, password_hash, role, department_id, is_active) VALUES (?,?,?,?,?,?,?)",
         [
             (1, "管理員", "admin@t.test", PW, "admin", None, 1),
             (2, "招募A", "hra@t.test", PW, "recruiter", None, 1),
             (3, "招募B", "hrb@t.test", PW, "recruiter", None, 1),
-            (4, "主管甲", "m1@t.test", PW, "manager", "研發部", 1),
-            (5, "主管乙", "m2@t.test", PW, "manager", "研發部", 1),
-            (6, "離職主管", "m3@t.test", PW, "manager", "研發部", 0),
+            (4, "主管甲", "m1@t.test", PW, "manager", 1, 1),
+            (5, "主管乙", "m2@t.test", PW, "manager", 1, 1),
+            (6, "離職主管", "m3@t.test", PW, "manager", 1, 0),
         ],
     )
     conn.executemany(
-        "INSERT INTO jobs (id, title, department, recruiter_id) VALUES (?,?,?,?)",
-        [(1, "後端工程師", "研發部", 2), (2, "設計師", "設計部", 3)],
+        "INSERT INTO jobs (id, title, department_id, recruiter_id, hiring_manager_id) VALUES (?,?,?,?,?)",
+        [(1, "後端工程師", 1, 2, 4), (2, "設計師", 2, 3, 5)],
     )
     conn.execute(
         "INSERT INTO resumes (id, job_id, received_at, name, email) VALUES (10, 1, '2026-12-01 10:00:00', '應徵者', 'c@t.test')"

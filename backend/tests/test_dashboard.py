@@ -57,18 +57,18 @@ def make_db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     conn.executemany(
-        "INSERT INTO users (id, name, email, password_hash, role, department, is_active) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO users (id, name, email, password_hash, role, department_id, is_active) VALUES (?,?,?,?,?,?,?)",
         [
             (1, "管理員", "admin@t.test", "x", "admin", None, 1),
             (2, "招募A", "hra@t.test", "x", "recruiter", None, 1),
             (3, "招募B", "hrb@t.test", "x", "recruiter", None, 1),
-            (4, "主管甲", "m1@t.test", "x", "manager", "研發部", 1),
-            (5, "主管乙", "m2@t.test", "x", "manager", "研發部", 1),
+            (4, "主管甲", "m1@t.test", "x", "manager", 1, 1),
+            (5, "主管乙", "m2@t.test", "x", "manager", 1, 1),
         ],
     )
     conn.executemany(
-        "INSERT INTO jobs (id, title, department, recruiter_id) VALUES (?,?,?,?)",
-        [(1, "後端工程師", "研發部", 2), (2, "設計師", "設計部", 3)],
+        "INSERT INTO jobs (id, title, department_id, recruiter_id, hiring_manager_id) VALUES (?,?,?,?,?)",
+        [(1, "後端工程師", 1, 2, 4), (2, "設計師", 2, 3, 5)],
     )
     resumes = [
         # id, job, received_at, parse_failed, duplicate_of

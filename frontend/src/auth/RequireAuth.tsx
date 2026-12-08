@@ -9,7 +9,7 @@ interface RequireAuthProps {
 }
 
 export function RequireAuth({ children }: RequireAuthProps) {
-  const { user, isReady } = useAuthContext();
+  const { user, isReady, sessionEndReason } = useAuthContext();
   const location = useLocation();
 
   if (!isReady) {
@@ -18,7 +18,8 @@ export function RequireAuth({ children }: RequireAuthProps) {
 
   if (user === null) {
     const next = encodeURIComponent(`${location.pathname}${location.search}${location.hash}`);
-    return <Navigate to={`/login?next=${next}`} replace />;
+    const reason = sessionEndReason !== null ? `&reason=${sessionEndReason}` : '';
+    return <Navigate to={`/login?next=${next}${reason}`} replace />;
   }
 
   return <>{children}</>;

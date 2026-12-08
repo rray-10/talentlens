@@ -1,0 +1,37 @@
+# 應用程式工廠（平台層，只有欣芮修改）。測試時可指定獨立的資料庫路徑。
+from pathlib import Path
+
+from fastapi import FastAPI
+
+from backend.core.access_log import purge_expired_access_logs
+from backend.core.errors import install_error_handlers
+from backend.db import DB_PATH, get_conn, init_db
+from backend.features.accounts.lookup import router as lookup_router
+from backend.features.jobs.assign import router as assign_router
+from backend.features.org.router import router as org_router
+from backend.features.resumes.router import router as resumes_router
+from backend.features.jobs.router import router as jobs_router
+from backend.features.accounts.router import router as accounts_router
+from backend.features.auth.router import router as auth_router
+
+
+def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
+    init_db(db_path)
+    # 啟動時清除超過兩年的存取紀錄
+    conn = get_conn(db_path)
+    try:
+        purge_expired_access_logs(conn)
+    finally:
+        conn.close()
+    app = FastAPI(title="履歷信件篩選管理系統 API", version="0.1.0")
+    app.state.db_path = db_path
+    app.state.cookie_secure = cookie_secure
+    install_error_handlers(app)
+    app.include_router(auth_router, prefix="/api")
+    app.include_router(accounts_router, prefix="/api")
+    app.include_router(lookup_router, prefix="/api")
+    app.include_router(jobs_router, prefix="/api")
+    app.include_router(assign_router, prefix="/api")
+    app.include_router(org_router, prefix="/api")
+    app.include_router(resumes_router, prefix="/api")  # 阿崴：履歷列表與詳情
+    return app

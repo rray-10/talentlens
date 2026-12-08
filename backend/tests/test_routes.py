@@ -63,46 +63,46 @@ class RouteTests(unittest.TestCase):
     # ---- 登入 ----
     def test_unauthenticated_is_401(self):
         app.dependency_overrides.pop(current_user_id, None)
-        self.assertEqual(self.client.get("/dashboard/cards").status_code, 401)
-        self.assertEqual(self.client.post("/resumes/3/forwards", json=self.forward_body([4])).status_code, 401)
+        self.assertEqual(self.client.get("/api/dashboard/cards").status_code, 401)
+        self.assertEqual(self.client.post("/api/resumes/3/forwards", json=self.forward_body([4])).status_code, 401)
 
     # ---- 首頁統計 ----
     def test_cards_admin(self):
         self.as_user(1)
-        res = self.client.get("/dashboard/cards")
+        res = self.client.get("/api/dashboard/cards")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["pending"], 5)
 
     def test_trend_recruiter(self):
         self.as_user(2)
-        res = self.client.get("/dashboard/trend")
+        res = self.client.get("/api/dashboard/trend")
         self.assertEqual([w["count"] for w in res.json()], [1, 0, 3, 1])
 
     def test_trend_with_job_filter(self):
         self.as_user(1)
-        res = self.client.get("/dashboard/trend", params={"job_ids": [2]})
+        res = self.client.get("/api/dashboard/trend", params={"job_ids": [2]})
         self.assertEqual([w["count"] for w in res.json()], [0, 0, 1, 0])
 
     def test_report_manager_is_403(self):
         self.as_user(4)
-        res = self.client.get("/dashboard/report", params={"start": "2026-11-30", "end": "2026-12-06"})
+        res = self.client.get("/api/dashboard/report", params={"start": "2026-11-30", "end": "2026-12-06"})
         self.assertEqual(res.status_code, 403)
 
     def test_report_invalid_range_is_422(self):
         self.as_user(1)
-        res = self.client.get("/dashboard/report", params={"start": "2026-12-06", "end": "2026-12-01"})
+        res = self.client.get("/api/dashboard/report", params={"start": "2026-12-06", "end": "2026-12-01"})
         self.assertEqual(res.status_code, 422)
 
     def test_report_ok(self):
         self.as_user(1)
-        res = self.client.get("/dashboard/report", params={"start": "2026-11-30", "end": "2026-12-06"})
+        res = self.client.get("/api/dashboard/report", params={"start": "2026-11-30", "end": "2026-12-06"})
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["summary"]["received"], 5)
         self.assertEqual(res.json()["funnel"]["total"]["hired"], 1)
 
     def test_report_pdf_ok(self):
         self.as_user(1)
-        res = self.client.get("/dashboard/report.pdf", params={"start": "2026-11-30", "end": "2026-12-06"})
+        res = self.client.get("/api/dashboard/report.pdf", params={"start": "2026-11-30", "end": "2026-12-06"})
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.headers["content-type"], "application/pdf")
         self.assertTrue(res.content.startswith(b"%PDF"))
@@ -110,17 +110,17 @@ class RouteTests(unittest.TestCase):
 
     def test_report_pdf_manager_is_403(self):
         self.as_user(4)
-        res = self.client.get("/dashboard/report.pdf", params={"start": "2026-11-30", "end": "2026-12-06"})
+        res = self.client.get("/api/dashboard/report.pdf", params={"start": "2026-11-30", "end": "2026-12-06"})
         self.assertEqual(res.status_code, 403)
 
     def test_jobs_recruiter_sees_own_only(self):
         self.as_user(2)
-        self.assertEqual(self.client.get("/dashboard/jobs").json(), [{"id": 1, "title": "後端工程師"}])
+        self.assertEqual(self.client.get("/api/dashboard/jobs").json(), [{"id": 1, "title": "後端工程師"}])
 
     # ---- 轉寄 ----
     def test_forward_success_changes_status(self):
         self.as_user(2)
-        res = self.client.post("/resumes/3/forwards", json=self.forward_body([4]))
+        res = self.client.post("/api/resumes/3/forwards", json=self.forward_body([4]))
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertTrue(body["results"][0]["ok"])
@@ -129,38 +129,38 @@ class RouteTests(unittest.TestCase):
 
     def test_forward_archived_is_409(self):
         self.as_user(2)
-        res = self.client.post("/resumes/1/forwards", json=self.forward_body([4]))
+        res = self.client.post("/api/resumes/1/forwards", json=self.forward_body([4]))
         self.assertEqual(res.status_code, 409)
 
     def test_forward_other_recruiter_is_403(self):
         self.as_user(3)  # 招募B 不負責職缺1
-        res = self.client.post("/resumes/3/forwards", json=self.forward_body([4]))
+        res = self.client.post("/api/resumes/3/forwards", json=self.forward_body([4]))
         self.assertEqual(res.status_code, 403)
 
     def test_forward_non_manager_recipient_is_422(self):
         self.as_user(2)
-        res = self.client.post("/resumes/3/forwards", json=self.forward_body([2]))
+        res = self.client.post("/api/resumes/3/forwards", json=self.forward_body([2]))
         self.assertEqual(res.status_code, 422)
 
-    def test_forward_empty_subject_is_422(self):
+    def test_forward_empty_subject_is_400(self):
         self.as_user(2)
-        res = self.client.post("/resumes/3/forwards", json=self.forward_body([4], subject=""))
-        self.assertEqual(res.status_code, 422)
+        res = self.client.post("/api/resumes/3/forwards", json=self.forward_body([4], subject=""))
+        self.assertEqual(res.status_code, 400)
 
     def test_forward_missing_resume_is_404(self):
         self.as_user(1)
-        res = self.client.post("/resumes/999/forwards", json=self.forward_body([4]))
+        res = self.client.post("/api/resumes/999/forwards", json=self.forward_body([4]))
         self.assertEqual(res.status_code, 404)
 
     def test_retry_failed_recipient(self):
         self.as_user(2)
-        res = self.client.post("/resumes/3/forwards/4/retry")
+        res = self.client.post("/api/resumes/3/forwards/4/retry")
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.json()["ok"])
 
     def test_retry_without_failure_is_404(self):
         self.as_user(2)
-        res = self.client.post("/resumes/2/forwards/4/retry")
+        res = self.client.post("/api/resumes/2/forwards/4/retry")
         self.assertEqual(res.status_code, 404)
 
 

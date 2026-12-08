@@ -243,3 +243,9 @@ body {
     display: none;
   }
 }
+
+/* 標題列左側的漢堡按鈕：展開或收合側邊選單 */
+.tl-menu-toggle.ant-btn {
+  margin-right: 12px;
+  color: var(--tl-muted);
+}

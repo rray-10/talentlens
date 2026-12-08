@@ -10,6 +10,7 @@ import { AUTH_MODE } from '../../auth/authConfig';
 import { useAuthContext } from '../../auth/AuthProvider';
 import { MOCK_ACCOUNTS, MOCK_PASSWORD } from '../../auth/mockAccounts';
 import { parseSafeNext } from '../../auth/safeNext';
+import { getRememberedEmail, offerPasswordSave, rememberEmail } from '../../lib/rememberedAccount';
 import { ROLE_LABELS, type Role } from '../../auth/roles';
 import { Brand } from '../../components/Brand';
 import { LoadingBlock } from '../../components/LoadingBlock';
@@ -17,6 +18,20 @@ import { PageHeader } from '../../components/PageHeader';
 import { ThemeToggle } from '../../components/ThemeToggle';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
+
+/** 登入頁的提示文字（URL 參數 reason=），與後端錯誤碼對應 */
+function sessionNoticeFor(reason: string | null): string | null {
+  switch (reason) {
+    case 'idle':
+      return '閒置過久，已自動登出，請重新登入';
+    case 'password_reset':
+      return '密碼已被重設，請使用新密碼重新登入';
+    case 'disabled':
+      return '此帳號已停用，請聯絡系統管理員';
+    default:
+      return null;
+  }
+}
 
 interface LoginFormValues {
   email: string;
@@ -52,6 +67,9 @@ export function LoginPage() {
   // 登入成功的瞬間 user 會先更新；此 ref 避免「已登入就導向落地頁」搶先於 next 導向執行
   const loggingInRef = useRef(false);
   const next = parseSafeNext(searchParams.get('next'));
+  const sessionNotice = sessionNoticeFor(searchParams.get('reason'));
+  // 預設帶入最後一次登入成功的 Email（只記帳號，不記密碼）
+  const [rememberedEmail] = useState<string | null>(() => getRememberedEmail());
 
   if (!isReady) {
     return <LoadingBlock />;
@@ -66,12 +84,19 @@ export function LoginPage() {
     setSubmitting(true);
     loggingInRef.current = true;
     try {
-      const current = await login(normalizeEmail(values.email), values.password);
+      const email = normalizeEmail(values.email);
+      const current = await login(email, values.password);
+      rememberEmail(email);
+      void offerPasswordSave(email, values.password);
       navigate(resolvePostLoginPath(next, current.role), { replace: true });
     } catch (error) {
       loggingInRef.current = false;
-      setErrorMessage(error instanceof AuthError ? error.message : '登入失敗，請稍後再試');
-      form.setFieldValue('password', '');
+      const authError = error instanceof AuthError ? error : null;
+      setErrorMessage(authError?.message ?? '登入失敗，請稍後再試');
+      // 只有帳密錯誤才清空密碼；系統忙碌或網路錯誤保留密碼，避免重新輸入
+      if (authError?.code === 'INVALID_CREDENTIALS') {
+        form.setFieldValue('password', '');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -94,20 +119,31 @@ export function LoginPage() {
 
           {errorMessage !== null ? (
             <Alert type="error" showIcon message={errorMessage} style={{ marginBottom: 16 }} />
+          ) : sessionNotice !== null ? (
+            <Alert type="warning" showIcon message={sessionNotice} style={{ marginBottom: 16 }} />
           ) : null}
 
+          {/* autoComplete="on" 讓瀏覽器的密碼管理員能辨識這是登入表單；帳密欄位名稱與 autocomplete 屬性見下方 */}
           <Form<LoginFormValues>
             form={form}
+            name="login"
             layout="vertical"
-            autoComplete="off"
+            autoComplete="on"
+            initialValues={{ email: rememberedEmail ?? undefined }}
             onFinish={handleFinish}
           >
             <Form.Item name="email" label="Email" required rules={[{ validator: validateEmail }]}>
-              <Input autoFocus autoComplete="username" />
+              <Input
+                name="username"
+                type="text"
+                inputMode="email"
+                autoFocus={rememberedEmail === null}
+                autoComplete="username"
+                spellCheck={false}
+              />
             </Form.Item>
-
             <Form.Item name="password" label="密碼" rules={[{ required: true, message: '請輸入密碼' }]}>
-              <Input.Password autoComplete="current-password" />
+              <Input.Password name="password" autoComplete="current-password" autoFocus={rememberedEmail !== null} />
             </Form.Item>
 
             <Button

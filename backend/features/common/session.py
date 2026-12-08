@@ -1,15 +1,13 @@
-"""取得目前登入的使用者。
+"""取得目前登入的使用者 ID（供首頁統計與轉寄路由使用）。
 
-目前登入功能（API A）尚未完成，這裡先回傳 401，避免誤以為已經有驗證。
-登入完成後，只需要把 current_user_id 換成真正從 Session／JWT 取得使用者的實作，
-路由與服務不需要修改。測試時用 dependency_overrides 注入使用者。
+實際的登入與 Session 驗證由平台層 backend/core/deps.py 的 get_current_user 負責；
+這裡只把它轉成 user id，路由與服務不需要各自處理登入。
 """
 
-from fastapi import HTTPException, status
+from fastapi import Depends
+
+from backend.core.deps import CurrentUser, get_current_user
 
 
-def current_user_id() -> int:
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="登入功能尚未完成",
-    )
+def current_user_id(user: CurrentUser = Depends(get_current_user)) -> int:
+    return user.id

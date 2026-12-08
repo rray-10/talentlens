@@ -1,18 +1,27 @@
 // 登入服務。頁面只透過 authService 介面登入，AUTH_MODE 決定實作。
-// 之後接後端：只改 apiAuthService 的內部，頁面與路由不用改。
+import { ApiError, apiRequest } from '../api/client';
 import { AUTH_MODE } from './authConfig';
 import { MOCK_ACCOUNTS } from './mockAccounts';
+import { ROLES, type Role } from './roles';
 import type { CurrentUser } from './types';
 
 /** 帳號或密碼錯誤：不提示哪一項錯，避免被試出帳號 */
 export const INVALID_CREDENTIALS_MESSAGE = '帳號或密碼錯誤';
+export const SERVER_BUSY_MESSAGE = '系統忙碌，請稍後再試';
 
 const MOCK_DELAY_MS = 300;
 
-export class AuthError extends Error {
-  readonly code: 'INVALID_CREDENTIALS' | 'NOT_IMPLEMENTED';
+export type AuthErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'ACCOUNT_LOCKED'
+  | 'LOGIN_RATE_LIMITED'
+  | 'SERVER_BUSY'
+  | 'NOT_IMPLEMENTED';
 
-  constructor(code: 'INVALID_CREDENTIALS' | 'NOT_IMPLEMENTED', message: string) {
+export class AuthError extends Error {
+  readonly code: AuthErrorCode;
+
+  constructor(code: AuthErrorCode, message: string) {
     super(message);
     this.name = 'AuthError';
     this.code = code;
@@ -62,15 +71,85 @@ const mockAuthService: AuthService = {
   },
 };
 
+// 後端回傳的使用者格式（見 backend/features/auth/router.py 的 UserOut）
+interface ApiUser {
+  id: number;
+  name: string;
+  role: string;
+  department: string | null;
+}
+
+interface MeResponse {
+  user: ApiUser;
+}
+
+function isRole(value: string): value is Role {
+  return (ROLES as readonly string[]).includes(value);
+}
+
+function toCurrentUser(user: ApiUser): CurrentUser {
+  if (!isRole(user.role)) {
+    throw new AuthError('SERVER_BUSY', SERVER_BUSY_MESSAGE);
+  }
+  return { id: String(user.id), name: user.name, role: user.role };
+}
+
+/** 把 API 錯誤轉成登入頁看得懂的錯誤：已知錯誤碼保留後端訊息，網路與 5xx 統一為「系統忙碌」 */
+const KNOWN_LOGIN_ERROR_CODES: readonly AuthErrorCode[] = [
+  'INVALID_CREDENTIALS',
+  'ACCOUNT_LOCKED',
+  'LOGIN_RATE_LIMITED',
+];
+
+function toAuthError(error: unknown): AuthError {
+  if (error instanceof ApiError && error.status > 0 && error.status < 500) {
+    const known = KNOWN_LOGIN_ERROR_CODES.find((code) => code === error.code);
+    if (known !== undefined) {
+      return new AuthError(known, error.message);
+    }
+  }
+  // 連不上後端（status 0）與伺服器錯誤分開說明，方便判斷是哪一段出問題
+  if (error instanceof ApiError && error.status === 0) {
+    return new AuthError('SERVER_BUSY', '無法連線到後端，請確認後端服務已啟動（uvicorn，埠 8000）');
+  }
+  if (error instanceof ApiError && error.status >= 500) {
+    return new AuthError('SERVER_BUSY', `伺服器錯誤（${error.status}），請查看後端終端機的紀錄`);
+  }
+  return new AuthError('SERVER_BUSY', SERVER_BUSY_MESSAGE);
+}
+
 const apiAuthService: AuthService = {
-  async login() {
-    throw new AuthError('NOT_IMPLEMENTED', '尚未實作');
+  async login(email, password) {
+    try {
+      const body = await apiRequest<MeResponse>('/auth/login', {
+        method: 'POST',
+        body: { email, password },
+      });
+      return toCurrentUser(body.user);
+    } catch (error) {
+      throw toAuthError(error);
+    }
   },
+
   async logout() {
-    throw new AuthError('NOT_IMPLEMENTED', '尚未實作');
+    try {
+      await apiRequest<undefined>('/auth/logout', { method: 'POST' });
+    } catch {
+      // 登出失敗仍清除前端狀態（AuthProvider 已先清除），不影響使用者
+    }
   },
+
   async getCurrentUser() {
-    throw new AuthError('NOT_IMPLEMENTED', '尚未實作');
+    try {
+      const body = await apiRequest<MeResponse>('/auth/me');
+      return toCurrentUser(body.user);
+    } catch (error) {
+      // 未登入或閒置逾時：沒有使用者，回 null 讓 RequireAuth 導向登入頁
+      if (error instanceof ApiError && error.status === 401) {
+        return null;
+      }
+      throw error;
+    }
   },
 };
 

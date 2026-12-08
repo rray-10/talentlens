@@ -13,18 +13,19 @@ import { SideMenu } from './SideMenu';
 const SUPPORTED_MIN_WIDTH = 1024;
 
 export function AppLayout() {
-  // 寬度小於 1200（breakpoint="xl"）時側邊選單自動收合成圖示，可手動展開
+  // 寬度小於 1200（breakpoint="xl"）時側邊選單自動收合成圖示；
+  // 使用者可用標題列左側的漢堡按鈕隨時展開或收合
   const [collapsed, setCollapsed] = useState(false);
 
   return (
     <Layout style={{ minHeight: '100vh', minWidth: SUPPORTED_MIN_WIDTH }}>
-      <Header />
+      <Header onToggleMenu={() => setCollapsed((value) => !value)} />
       <Layout>
         <Layout.Sider
           className="tl-sider"
           width={LAYOUT.siderWidth}
           collapsedWidth={LAYOUT.siderCollapsedWidth}
-          collapsible
+          trigger={null}
           collapsed={collapsed}
           onCollapse={setCollapsed}
           breakpoint="xl"

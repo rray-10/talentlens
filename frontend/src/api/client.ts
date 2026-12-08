@@ -28,11 +28,12 @@ export class ApiError extends Error {
   }
 }
 
-type UnauthorizedHandler = () => void;
+/** 收到 401 時呼叫；code 為後端錯誤碼（例如 SESSION_IDLE_TIMEOUT 代表閒置登出） */
+type UnauthorizedHandler = (code: string) => void;
 
 /**
  * 預設行為：導向 /login?next=目前網址。
- * 正式版應在此清除 auth 狀態（目前沒有登入，故只做導向）。
+ * 正式版由 AuthProvider 註冊 handler，清除登入狀態後由 RequireAuth 導向登入頁。
  */
 let unauthorizedHandler: UnauthorizedHandler = () => {
   const current = window.location.pathname + window.location.search + window.location.hash;
@@ -108,7 +109,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   const error = await readErrorBody(response);
   if (response.status === 401) {
-    unauthorizedHandler();
+    unauthorizedHandler(error.code);
   }
   throw new ApiError(response.status, error.code, error.message);
 }
@@ -133,7 +134,7 @@ export async function apiDownload(path: string, expectedType: string): Promise<B
   }
   const error = await readErrorBody(response);
   if (response.status === 401) {
-    unauthorizedHandler();
+    unauthorizedHandler(error.code);
   }
   throw new ApiError(response.status, error.code, error.message);
 }
