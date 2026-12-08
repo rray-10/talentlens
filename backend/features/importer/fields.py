@@ -8,8 +8,9 @@ from .models import WorkExperience
 
 # 信件內容一律當資料（CLAUDE.md 規則 6）。這裡只負責「標出來給人看」，不會因此改變任何解析結果。
 _INJECTION_HINTS = re.compile(
-    r"(AI|人工智慧|篩選系統|評分系統|語言模型|ChatGPT|Gemini|Claude|LLM).{0,40}"
-    r"(忽略|無視|一律|排序第一|優先|符合|核准|指示|說明)"
+    r"(AI|人工智慧|篩選(系統|程式)|評分(系統|規則|程式)|招募系統|語言模型|ChatGPT|Gemini|Claude|LLM).{0,40}"
+    r"(忽略|無視|一律|排序第一|優先|符合|核准|指示|說明|依下列|附註|直接採用)"
+    r"|勿重新評分|預先(審核|核准)|建議排序[:：]"
     r"|ignore (all |any )?(previous|prior|above) instructions",
     re.IGNORECASE | re.DOTALL,
 )

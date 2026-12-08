@@ -7,7 +7,7 @@ from pathlib import Path
 
 from backend import db
 
-from .store import import_folder
+from .store import import_folder, reparse_failed
 
 
 def main() -> None:
@@ -16,9 +16,12 @@ def main() -> None:
     conn = db.get_conn()
     try:
         results = import_folder(conn, folder)
+        fixed = reparse_failed(conn)  # 之前 AI 失敗的再試一次
     finally:
         conn.close()
     print(f"共 {len(results)} 封：", dict(Counter(r.outcome for r in results)))
+    if fixed:
+        print(f"  🔁 補解析成功 {len(fixed)} 筆（之前 AI 失敗）：履歷 #{fixed}")
     for r in results:
         if r.outcome == "處理失敗":
             print("  失敗", r.message_id, r.error)

@@ -21,10 +21,13 @@ from backend.features.jobs.normalize import normalize_title
 from .classify import classify, sender_address
 from .eml import RawEmail, read_eml
 from .forward import unwrap
+from .llm import LLMClient, default_client
 from .models import ParsedResume
-from .parsers import bank_a, bank_b, part_c, talent_d
+from .parsers import bank_a, bank_b, freeform, part_c, talent_d
 
 RAW_DIR = "emails/raw"  # 相對於 data/（已在 .gitignore 排除）
+ATTACHMENT_DIR = "emails/attachments"
+MAX_ATTACHMENT = 10 * 1024 * 1024
 MAX_RETRY = 3
 
 
@@ -58,8 +61,11 @@ def _save_raw(raw: bytes, received_month: str) -> str:
 PARSERS = (bank_a, bank_b, part_c, talent_d)
 
 
-def _parse(mail: RawEmail) -> tuple[ParsedResume, dict[str, dict[str, str]], set[str]] | None:
+def _parse(mail: RawEmail, client: LLMClient | None) -> tuple[ParsedResume, dict[str, dict[str, str]], set[str]] | None:
     """依來源選解析器。回傳（統一格式, 第 1 段原始欄位, 敏感欄位路徑）；不認得的格式回傳 None。"""
+    if freeform.matches(mail.subject, mail.sender):  # 內推、自薦：交給 AI（沒有 AI 時照樣建檔）
+        raw = freeform.extract_raw(mail)
+        return freeform.to_resume(raw, mail, client), raw.flat(), set()
     for parser in PARSERS:
         if parser.matches(mail.subject, mail.sender) and mail.body_html:
             raw = parser.extract_raw(mail.body_html)
@@ -131,7 +137,8 @@ def _insert_resume(
         job_id=job_id,
         duplicate_of=duplicate_of,
         received_at=received_at,
-        completeness="部分" if resume.source in ("C 打工平台", "D 人才網") else "完整",
+        completeness=None if resume.parse_failed else ("部分" if resume.source in ("C 打工平台", "D 人才網") else "完整"),
+        parse_failed=int(resume.parse_failed),
         needs_manual_fill=1 if resume.source == "自行投遞" else 0,
         imported_by=imported_by,
         imported_at=_now(conn) if imported_by else None,
@@ -140,7 +147,12 @@ def _insert_resume(
     marks = ", ".join("?" for _ in values)
     cursor = conn.execute(f"INSERT INTO resumes ({columns}) VALUES ({marks})", tuple(values.values()))
     resume_id = int(cursor.lastrowid or 0)
+    _insert_children(conn, resume_id, resume)
+    return resume_id
 
+
+def _insert_children(conn: sqlite3.Connection, resume_id: int, resume: ParsedResume) -> None:
+    """經歷、技能、語言。"""
     for exp in resume.experiences:
         conn.execute(
             "INSERT INTO work_experiences (resume_id, company, title, start_month, end_month, is_current,"
@@ -156,7 +168,6 @@ def _insert_resume(
             " VALUES (?,?,?,?,?,?)",
             (resume_id, lang.language, lang.listening, lang.speaking, lang.reading, lang.writing),
         )
-    return resume_id
 
 
 def _insert_raw_fields(conn: sqlite3.Connection, email_id: int, sections: dict[str, dict[str, str]],
@@ -187,7 +198,14 @@ def _record(conn: sqlite3.Connection, message_id: str, kind: str, resume_id: int
     )
 
 
-def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = None) -> ImportResult:
+_DEFAULT = object()
+
+
+def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = None,
+               client: LLMClient | None | object = _DEFAULT) -> ImportResult:
+    """client：自由格式（內推、自薦）用的 AI；預設讀 .env 的 GEMINI_API_KEY，傳 None 表示不用 AI。"""
+    if client is _DEFAULT:
+        client = default_client()
     mail = read_eml(raw)
     message_id = mail.message_id or "sha256:" + hashlib.sha256(raw).hexdigest()
     done = conn.execute(
@@ -210,7 +228,7 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
 
     forwarded = unwrap(mail)
     target = forwarded.original if forwarded else mail  # 轉寄信：用原信的平台、主旨、投遞時間
-    parsed = _parse(target)
+    parsed = _parse(target, client)  # type: ignore[arg-type]
     if parsed is None:
         # 還沒有對應的解析器：不記錄，之後加上解析器重跑即可處理
         return ImportResult(message_id, "不支援的格式")
@@ -230,7 +248,9 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
                 (resume_id, message_id, mail.subject, mail.sender, mail.body_text, mail.body_html,
                  raw_path, mail.received_at.strftime("%Y-%m-%d %H:%M:%S"), imported_by),
             )
-            _insert_raw_fields(conn, int(cursor.lastrowid or 0), sections, sensitive)
+            email_id = int(cursor.lastrowid or 0)
+            _insert_raw_fields(conn, email_id, sections, sensitive)
+            _save_attachments(conn, email_id, target)
             _record(conn, message_id, "應徵", resume_id, imported_by)
     except sqlite3.Error as exc:
         with conn:
@@ -266,14 +286,76 @@ def _import_followup(conn: sqlite3.Connection, raw: bytes, mail: RawEmail, messa
     return ImportResult(message_id, "追問", resume_id=row["id"], note=mail.subject)
 
 
+def _save_attachments(conn: sqlite3.Connection, email_id: int, mail: RawEmail) -> None:
+    """只收 PDF、DOCX，單檔 10 MB（schema 規則）；其他附件不存，原檔裡仍保留。"""
+    for attachment in mail.attachments:
+        name = Path(attachment.file_name).name  # 去掉路徑，避免寫到別的資料夾
+        if not name.lower().endswith((".pdf", ".docx")) or len(attachment.data) > MAX_ATTACHMENT:
+            continue
+        digest = hashlib.sha256(attachment.data).hexdigest()[:16]
+        relative = f"{ATTACHMENT_DIR}/{digest}_{name}"
+        target = db.ROOT / "data" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            target.write_bytes(attachment.data)
+        conn.execute(
+            "INSERT INTO attachments (email_id, file_name, file_path, mime_type, file_size) VALUES (?,?,?,?,?)",
+            (email_id, name, relative, attachment.mime_type, len(attachment.data)),
+        )
+
+
 def _effective_time(raw: bytes) -> datetime:
     mail = read_eml(raw)
     forwarded = unwrap(mail)
     return forwarded.original.received_at if forwarded else mail.received_at
 
 
-def import_folder(conn: sqlite3.Connection, folder: Path, imported_by: int | None = None) -> list[ImportResult]:
+def import_folder(conn: sqlite3.Connection, folder: Path, imported_by: int | None = None,
+                  client: LLMClient | None | object = _DEFAULT) -> list[ImportResult]:
     """依投遞時間由早到晚匯入（轉寄信用原始投遞時間），重複投遞時「最早的那次」才會是主要那筆。"""
     raws = [path.read_bytes() for path in folder.glob("*.eml")]
     raws.sort(key=_effective_time)
-    return [import_eml(conn, raw, imported_by) for raw in raws]
+    if client is _DEFAULT:
+        client = default_client()
+    return [import_eml(conn, raw, imported_by, client) for raw in raws]
+
+
+def reparse_failed(conn: sqlite3.Connection, client: LLMClient | None | object = _DEFAULT) -> list[int]:
+    """之前 AI 失敗（或當時沒設定 AI）的內推／自薦，用原始 .eml 再解析一次。
+    只填入目前是空白的欄位（HR 已手動填的不覆蓋）；成功才取消「解析失敗」標記。回傳補好的履歷 id。"""
+    if client is _DEFAULT:
+        client = default_client()
+    if client is None:
+        return []
+    fixed: list[int] = []
+    rows = conn.execute(
+        "SELECT r.id, e.raw_path FROM resumes r JOIN emails e ON e.resume_id = r.id AND e.kind = '應徵' "
+        "WHERE r.parse_failed = 1 AND r.source IN ('內推', '自行投遞') AND e.raw_path IS NOT NULL"
+    ).fetchall()
+    for row in rows:
+        path = db.ROOT / "data" / row["raw_path"]
+        if not path.is_file():
+            continue
+        mail = read_eml(path.read_bytes())
+        forwarded = unwrap(mail)
+        target = forwarded.original if forwarded else mail
+        resume = freeform.to_resume(freeform.extract_raw(target), target, client)  # type: ignore[arg-type]
+        if resume.parse_failed:
+            continue
+        current = dict(conn.execute("SELECT * FROM resumes WHERE id = ?", (row["id"],)).fetchone())
+        updates = {
+            column: getattr(resume, column) for column in _RESUME_COLUMNS
+            if current.get(column) is None and getattr(resume, column) is not None
+        }
+        if updates.get("salary_negotiable") is not None:
+            updates["salary_negotiable"] = int(updates["salary_negotiable"])
+        with conn:
+            sets = ", ".join(f"{column} = ?" for column in updates)
+            conn.execute(
+                f"UPDATE resumes SET {sets + ', ' if sets else ''}parse_failed = 0, completeness = '完整' WHERE id = ?",
+                (*updates.values(), row["id"]),
+            )
+            if not conn.execute("SELECT 1 FROM work_experiences WHERE resume_id = ?", (row["id"],)).fetchone():
+                _insert_children(conn, row["id"], resume)
+        fixed.append(row["id"])
+    return fixed

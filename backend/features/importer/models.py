@@ -72,5 +72,7 @@ class ParsedResume:
     # 文字
     cover_letter: str | None = None
     autobiography: str | None = None
+    # 自由格式解析不了（AI 未設定或失敗）：照樣建檔，標記待人工補填
+    parse_failed: bool = False
     # 給人看的提醒，例如「自傳疑似夾帶給 AI 的指令」
     warnings: list[str] = field(default_factory=list)
