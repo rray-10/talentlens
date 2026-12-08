@@ -152,7 +152,6 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
           { label: 'Email', value: show(r.email) },
           { label: '手機', value: show(r.phone) },
           { label: '居住地', value: show(r.residence) },
-          { label: '國籍／身分別', value: show(r.nationality) },
           { label: '就業狀態', value: show(r.employment_status) },
         ]}
       />

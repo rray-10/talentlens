@@ -14,11 +14,11 @@ from .status import manual_next_statuses
 
 NOTE_MAX_LENGTH = 500
 
-# 詳情回傳的履歷欄位（不含性別、年齡等不存也不顯示的個資）
+# 詳情回傳的履歷欄位（不含性別、年齡、國籍等不得顯示的個資，見 CLAUDE.md 規則 5）
 RESUME_FIELDS = (
     "id", "job_id", "status", "completeness", "parse_failed", "needs_manual_fill", "duplicate_of",
     "received_at", "source", "platform_title", "applied_at", "platform_code", "referrer",
-    "name", "english_name", "email", "phone", "residence", "nationality", "employment_status",
+    "name", "english_name", "email", "phone", "residence", "employment_status",
     "work_type", "expected_salary", "available_date", "desired_location", "available_shifts", "contact_time",
     "school", "major", "degree", "graduation_year", "other_education",
     "experience_range", "certificates", "driving_license", "links",
