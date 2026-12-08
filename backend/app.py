@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from backend.core.access_log import purge_expired_access_logs
+from backend.core.session import purge_expired_sessions
 from backend.core.errors import install_error_handlers
 from backend.db import DB_PATH, get_conn, init_db
 from backend.features.accounts.lookup import router as lookup_router
@@ -17,10 +18,11 @@ from backend.features.auth.router import router as auth_router
 
 def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     init_db(db_path)
-    # 啟動時清除超過兩年的存取紀錄
+    # 啟動時清除超過兩年的存取紀錄與過期的 session
     conn = get_conn(db_path)
     try:
         purge_expired_access_logs(conn)
+        purge_expired_sessions(conn)
     finally:
         conn.close()
     app = FastAPI(title="履歷信件篩選管理系統 API", version="0.1.0")
