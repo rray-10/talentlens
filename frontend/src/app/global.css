@@ -103,3 +103,38 @@ body {
   border-radius: 12px;
   box-shadow: 0 8px 24px rgb(8 26 56 / 6%);
 }
+
+/* 版面的響應式設定：筆電（1280 起）與桌機（1920 起）。低於 1024 不支援。 */
+.tl-content {
+  padding: 24px;
+}
+
+@media (min-width: 1440px) {
+  .tl-content {
+    padding: 32px;
+  }
+}
+
+@media (min-width: 1920px) {
+  .tl-content {
+    padding: 40px 56px;
+  }
+}
+
+/* 寬度不足時隱藏品牌副標題，保留登出與使用者資訊 */
+@media (max-width: 1279px) {
+  .tl-brand-subtitle {
+    display: none;
+  }
+}
+
+/* 登入頁：窄螢幕時品牌區塊收起，表單置中 */
+@media (max-width: 1023px) {
+  .tl-login {
+    grid-template-columns: 1fr;
+  }
+
+  .tl-login-brand {
+    display: none;
+  }
+}

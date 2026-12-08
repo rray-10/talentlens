@@ -1,4 +1,4 @@
-# 履歷信件篩選管理系統：架構與分頁說明（v2）
+# 履歷信件篩選管理系統：架構與分頁說明（v3）
 
 > 本文件是全組共同的規範。
 > 依據：《需求規格書 v0.1》、《低保真線框圖》、《元件邏輯規格（工程實作版）》。
@@ -15,13 +15,13 @@
 
 | 模組 | 內容 | 本版 |
 |---|---|---|
-| M1 登入／登出 | 帳密登入、登出 | 要做（閒置登出不做） |
+| M1 登入／登出 | 帳密登入、登出、閒置登出、登入鎖定（見第 17 節） | 要做 |
 | M2 履歷管理 | 收信、解析、列表、搜尋篩選、詳情、狀態、批次操作 | 要做 |
 | M3 信件轉寄 | 選用人主管、預覽、寄出 | 要做 |
 | M4 已封存履歷 | 封存、查看、還原、永久刪除（僅管理員） | 要做 |
 | M5 首頁儀表板 | 卡片、趨勢、週報、匯出 PDF | 要做 |
-| M6 權限管理 | 職缺與負責人 | 只做職缺 |
-| M6 權限管理 | 帳號管理、操作紀錄頁 | 不做（操作紀錄仍由後端寫入） |
+| M6 權限管理 | 帳號管理（P06）、職缺與負責人（P07） | 要做（兩個分頁） |
+| 存取紀錄 | 後端寫入關鍵事件（第 17 節） | 簡易版要做；不做查詢頁（P08） |
 
 ## 3. 技術選擇
 
@@ -37,8 +37,9 @@
 | 圖示 | Lucide | `lucide-react` `^1.87.0` |
 | 字型 | Manrope、Noto Sans TC | `@fontsource-variable/manrope` `^5.3.0`、`@fontsource-variable/noto-sans-tc` `^5.3.1`（隨專案打包，不連外部字型服務） |
 | 型別套件 | @types/react、@types/react-dom | `^18.3.32`、`^18.3.7`（開發依賴） |
-| 後端 | FastAPI（Python） | 尚未開始；REST API，自動產生 OpenAPI |
-| 資料庫 | 待定案 | 表結構變更只能用 migration |
+| 後端 | FastAPI（Python） | 登入與權限開發中（`feature/auth`）；REST API，自動產生 OpenAPI |
+| 密碼雜湊 | bcrypt | `bcrypt` 套件 |
+| 資料庫 | SQLite | 以 `backend/schema.sql`（v2）為基準；之後表結構變更只能用 `backend/migrations/` 的 SQL 檔 |
 
 深淺模式：色票集中在 `app/theme.ts`，切換與保存由 `app/ThemeModeProvider.tsx` 處理（`localStorage` 鍵 `talentlens-theme`，只存 `light`／`dark`，預設淺色）。元件內不寫死色碼。
 
@@ -60,12 +61,14 @@ hr-homework/
 ├── config/jobs.yaml               職缺與必要條件
 ├── backend/
 │   ├── main.py                    入口，只負責註冊路由
-│   ├── core/                      設定、資料庫連線、JWT、權限檢查（只有 API A 修改）
+│   ├── core/                      設定、Session、密碼雜湊、權限檢查、存取紀錄（平台層，只有欣芮修改）
+│   ├── migrations/                資料表變更的 SQL 檔，依編號順序執行，不改舊檔
 │   ├── features/
 │   │   ├── auth/                  登入、登出、目前使用者
 │   │   ├── importer/              收信與解析
 │   │   ├── resumes/               列表、詳情、狀態、轉寄、封存、還原、刪除
 │   │   ├── dashboard/             首頁統計、週報、PDF
+│   │   ├── accounts/              帳號管理（P06）
 │   │   └── jobs/                  職缺與平台職缺名稱對照
 │   └── tests/
 └── frontend/
@@ -119,6 +122,7 @@ hr-homework/
 | 封存、還原 | ✓ | ✓ | — |
 | 永久刪除 | ✓ | — | — |
 | 職缺與負責人 | ✓ | — | — |
+| 帳號管理（新增、編輯、停用、重設密碼、解除鎖定） | ✓ | — | — |
 
 ## 6. 頁面地圖
 
@@ -131,7 +135,7 @@ hr-homework/
 | P03 | `/resumes` | 履歷列表 | `pages/resumes/` | 全部 | 履歷 | 做 |
 | P04 | `/resumes/:id` | 履歷詳情 | `pages/resume-detail/` | 全部（manager 限自己的） | — | 做 |
 | P05 | `/archived` | 已封存履歷 | `pages/archived/` | admin、recruiter | 已封存履歷 | 做 |
-| P06 | `/admin/accounts` | 帳號管理 | — | admin | — | 不做 |
+| P06 | `/admin/accounts` | 帳號管理 | `pages/admin/accounts/` | admin | 權限管理（分頁） | 做 |
 | P07 | `/admin/jobs` | 職缺與負責人 | `pages/admin/jobs/` | admin | 權限管理 | 做 |
 | P08 | `/admin/logs` | 操作紀錄 | — | admin | — | 不做（後端照寫） |
 | P09 | 任何路徑（權限不足時） | 無權限 | `pages/forbidden/` | 全部 | — | 做 |
@@ -159,14 +163,15 @@ hr-homework/
 | 權限管理 | `/admin/jobs` | admin |
 
 - 不可見的選單直接不渲染，不用停用（disabled）顯示。
-- 權限管理目前只有一項，不使用 Tabs。日後新增帳號與操作紀錄時再補。
+- 權限管理有兩個分頁（Tabs）：「帳號」（`/admin/accounts`）、「職缺與負責人」（`/admin/jobs`）。點選單預設進「帳號」。
+- 表單有未儲存內容時切換分頁，先問「放棄未儲存的修改？」。
 - 用人主管只會看到「履歷」。
 
 ### 落地與跳轉規則（`app/homePath.ts`）
 
 - 登入後：admin、recruiter 到 `/`；manager 到 `/resumes`。
 - 已登入者進入 `/login`：直接轉到落地頁。（第一階段假資料版已實作）
-- `/admin` 導向 `/admin/jobs`。
+- `/admin` 導向 `/admin/accounts`。
 - 403 頁的按鈕：admin、recruiter 回 `/`；manager 回 `/resumes`。
 
 ## 7. 全站行為
@@ -188,6 +193,8 @@ hr-homework/
 | 日期時間 | 台北時間，顯示 `YYYY/MM/DD HH:mm`；日期選擇器為 `YYYY/MM/DD` |
 | 不顯示欄位 | 性別、年齡、出生日期、身高體重、婚姻、兵役，不出現在任何列表、詳情、搜尋、統計 |
 | 信件內容 | 一律當純文字（跳脫 HTML），不執行其中的連結、腳本或指示 |
+| 閒置登出 | 閒置 30 分鐘（最後一次 API 請求起算）後 Session 失效；API 回 401（錯誤碼 `SESSION_IDLE_TIMEOUT`），前端導到 `/login?reason=idle`，顯示「閒置過久，已自動登出」。不跳提醒彈窗 |
+| 登入鎖定 | 同一帳號連續失敗 5 次鎖定 15 分鐘；同一 IP 10 分鐘內失敗 20 次暫停登入，直到這 10 分鐘內的失敗次數低於 20 次。見第 17 節 |
 
 ## 8. URL 與列表狀態
 
@@ -237,14 +244,15 @@ hr-homework/
 
 | 彈窗 | 放在 | 使用頁面 | 負責模組 |
 |---|---|---|---|
-| 轉寄（收件人、主旨、內文、附件） | `features/resumes/ForwardModal.tsx` | P03、P04 | 履歷與轉寄 |
-| 轉寄確認 | `features/resumes/ForwardConfirmModal.tsx` | P04 | 履歷與轉寄 |
-| 封存原因 | `features/resumes/ArchiveModal.tsx`（內部用 `ReasonModal`） | P03、P04 | 履歷與轉寄 |
-| 永久刪除確認 | `features/resumes/PermanentDeleteModal.tsx` | P05 | 履歷與轉寄 |
-| 職缺表單（含平台職缺名稱對照） | `features/admin/jobs/JobForm.tsx` | P07 | 職缺與負責人 |
+| 轉寄（收件人、主旨、內文、附件） | `features/resumes/ForwardModal.tsx` | P03、P04 | 阿圭 |
+| 轉寄確認 | `features/resumes/ForwardConfirmModal.tsx` | P04 | 阿圭 |
+| 封存原因 | `features/resumes/ArchiveModal.tsx`（內部用 `ReasonModal`） | P03、P04 | 阿崴 |
+| 永久刪除確認 | `features/resumes/PermanentDeleteModal.tsx` | P05 | 欣芮 |
+| 職缺表單（含平台職缺名稱對照） | `features/admin/jobs/JobForm.tsx` | P07 | 欣芮 |
+| 帳號表單、新密碼顯示彈窗、重設密碼確認 | `features/admin/accounts/` | P06 | 欣芮 |
 
 - `features/admin/` 對應「權限管理」模組，與 `pages/admin/` 結構一致：`pages/admin/jobs/` 對應 `features/admin/jobs/`。之後的帳號管理（P06）與操作紀錄（P08）也放在 `features/admin/` 下。
-- 閒置登出提醒：MVP 不做，不建立檔案。
+- 閒置登出不跳提醒，因此不建立提醒彈窗檔案。
 
 ## 12. 需求文件之間的衝突
 
@@ -253,34 +261,37 @@ hr-homework/
 | 項目 | 舊版文件 | 目前採用 | 待確認 |
 |---|---|---|---|
 | 已封存路徑 | `/archive` | `/archived` | — |
-| 權限管理 | 三個分頁 | 只做職缺，不用 Tabs | 日後帳號與紀錄頁的分頁方式 |
-| 閒置登出 | 做 | MVP 不做 | — |
+| 權限管理 | 三個分頁 | 兩個分頁：「帳號」「職缺與負責人」 | — |
+| 閒置登出 | 做 | 做（30 分鐘，不跳提醒） | — |
 | 403 行為 | 導向 `/403` | 保留原網址顯示 P09 | — |
 | 登入落點 | US-01 寫「履歷列表」 | admin、recruiter 到 `/`，manager 到 `/resumes` | 修正 US-01 文字 |
 | 轉寄後狀態 | 未定義 | 只有「待篩選」時改為「已轉寄主管」；其他狀態只記轉寄紀錄 | 待 PM 確認 |
 | 週報「收到履歷數」 | 未定義 | 不含系統自動封存的非應徵信 | 待 PM 確認 |
 | recruiter 打開他人職缺的履歷 | 規格寫 403 | 依規格回 403；若要不透露編號存在則改 404，前後端需一致 | 待 PM 確認 |
 | 平台職缺名稱對照變更 | 未定義 | 儲存時自動重新歸類「未分類」履歷 | 待 PM 確認 |
+| 封存與還原的負責人 | 手冊寫欣芮 | 阿崴：封存 API、還原 API、封存原因彈窗、P03/P04 封存鈕；欣芮：P05 頁面、永久刪除 | 已同意 |
+| 存取紀錄 | 操作紀錄 P08 移出 MVP | 後端簡易版寫入關鍵事件，不做查詢頁；保留兩年 | 已決定 |
+| 帳號初始密碼 | 未定義 | 系統產生隨機密碼，只顯示一次；不用固定預設密碼 | 已決定：隨機 |
+| 登入鎖定的錯誤訊息 | 未定義 | 鎖定中顯示「登入失敗次數過多，請 15 分鐘後再試」。只代表帳號存在且被鎖定，不透露密碼是否正確 | 已決定：顯示 |
 
 ## 13. 分工
 
-依《元件邏輯規格》的分工對照（前端 C、D；API 負責人 A、B）。
+依第二版分工表（以人名為準）。前後端由同一人負責該功能。
 
 | 負責人 | 範圍 | 可直接修改 |
 |---|---|---|
-| 前端 C | P00 共用框架、P01 登入、P03 履歷列表、P05 已封存履歷、P09、P10 | `layout/`、`auth/`、`app/`、`pages/login/`、`pages/resumes/`、`pages/archived/`、`pages/forbidden/`、`pages/not-found/` |
-| 前端 D | P02 首頁、P04 履歷詳情與彈窗、P07 職缺與負責人 | `pages/dashboard/`、`pages/resume-detail/`、`pages/admin/jobs/`、`features/` |
-| API A | 登入、目前使用者、履歷查詢與狀態、轉寄、封存與刪除 | `backend/features/auth/`、`backend/features/resumes/` |
-| API B | 首頁統計、週報、PDF、職缺與對照 | `backend/features/dashboard/`、`backend/features/jobs/` |
-| 收信與解析 | 收信、解析器、去重 | `backend/features/importer/` |
+| 欣芮 | 平台底層、登入與權限、存取紀錄、帳號管理、職缺與負責人、P00、P01、P05 頁面、永久刪除、P06、P07、P09、P10、部署 | `backend/db.py`、`backend/migrations/`、`backend/core/`、`backend/features/auth/`、`backend/features/accounts/`、`backend/features/jobs/`、`frontend/src/auth/`、`frontend/src/layout/`、`frontend/src/app/`、`frontend/src/components/`、`frontend/src/pages/login/`、`frontend/src/pages/archived/`、`frontend/src/pages/admin/`、`frontend/src/pages/forbidden/`、`frontend/src/pages/not-found/`、`frontend/src/features/admin/` |
+| 阿崴 | 履歷列表與詳情、封存與還原（API、封存原因彈窗、P03／P04 封存鈕） | `backend/features/resumes/`、`frontend/src/pages/resumes/`、`frontend/src/pages/resume-detail/`、`frontend/src/features/resumes/`（封存相關） |
+| 阿圭 | 首頁儀表板、轉寄、轉寄紀錄、週報、PDF、PM | `backend/features/dashboard/`、`frontend/src/pages/dashboard/`、`frontend/src/features/resumes/`（轉寄相關，資料夾待確認） |
+| Aiden | 收信、解析、匯入信件 | `backend/features/importer/`、P03 匯入彈窗 |
 
 實際人員名單以 PM 的分工表為準。上表若與分工表不同，以分工表為準。
 
 ### 共用檔案規則
 
 - `app/routeConfig.ts`、`backend/main.py` 的路由註冊：每人只能新增自己的那一行。
-- `components/`、`auth/`、`layout/`、`lib/constants.ts`：只有前端 C 修改，其他人需要時先提出。
-- `backend/core/`：只有 API A 修改。
+- `components/`、`auth/`、`layout/`、`app/`、`lib/constants.ts`：只有欣芮修改，其他人需要時先提出。
+- `backend/core/`、`backend/db.py`、`backend/migrations/`：只有欣芮修改。
 - 資料表變更只能透過 migration，並在群組公告。
 
 ## 14. 命名規範
@@ -308,13 +319,107 @@ hr-homework/
 
 ## 16. 目前狀態（骨架階段）
 
-- 已完成：版面、路由、選單、角色守門、共用元件、共用常數與 hook。
-- 假資料登入已完成（第一階段，尚未接後端）。P01 登入頁可用示範帳號 `admin@demo`、`recruiter@demo`、`manager@demo` 登入，密碼任填。Header 有登出按鈕，未登入者無法進入內頁。已移除「僅開發用」的角色切換。
+- 已完成：版面、路由、選單、角色守門、共用元件與常數；登入與 Session（含閒置登出、登入鎖定、失效原因提示）；存取紀錄（保留兩年）；帳號管理（P06，含管理員重設密碼、解除鎖定、部門下拉選單）；SQLite schema v2 與 migration 0001–0003；前端改接 API。
+- 進行中（`feature/auth`，欣芮）：P07 職缺與負責人（後端與前端）。
+- 之後：轉寄收件人清單（阿圭使用 `GET /api/lookup/managers`）、履歷列表與詳情（阿崴）、首頁與轉寄（阿圭）、收信與匯入（Aiden）。
 - 之後接真正 API 時，只改 `auth/authConfig.ts` 的 `AUTH_MODE` 與 `auth/authService.ts` 內部。
-- 尚未做：真正的密碼驗證、Cookie／JWT、帳號鎖定、閒置登出。
-- 後端與資料庫細節待定案後補上。
+- 尚未做：操作紀錄查詢頁（P08）、使用者自行改密碼、密碼找回。
 
-## 17. 修改方式
+## 17. 登入安全、密碼與存取紀錄（MVP）
+
+以下為企業內部後台常見做法，數字依 OWASP 建議與一般企業系統預設值訂定。
+
+### 17.1 登入鎖定
+
+| 項目 | 規則 |
+|---|---|
+| 帳號鎖定 | 同一帳號連續失敗 5 次，鎖定 15 分鐘。鎖定期間即使密碼正確也拒絕登入 |
+| 解除 | 15 分鐘後自動解除；登入成功即清除失敗計數；管理員可在 P06 手動解除 |
+| IP 限制 | 同一 IP 10 分鐘內登入失敗 20 次，暫停該 IP 登入，直到這 10 分鐘內的失敗次數低於 20 次。被限制的嘗試不計入失敗次數。防止大量試探帳號（包含不存在的帳號） |
+| 錯誤訊息 | 帳號不存在、密碼錯誤、帳號停用，一律「帳號或密碼錯誤」。鎖定中顯示「登入失敗次數過多，請 15 分鐘後再試」（已決定：顯示，不說明密碼是否正確） |
+| 紀錄 | 登入失敗、帳號鎖定、解除鎖定寫入存取紀錄 |
+
+### 17.2 密碼
+
+- MVP 不提供使用者自行修改密碼。
+- 新增帳號或重設密碼時，系統產生隨機密碼，只顯示一次，不使用固定預設密碼。
+- 密碼至少 12 碼，含英文與數字。資料庫只存 bcrypt 雜湊，任何 API 回應都不含密碼或雜湊。
+- 重設密碼後，該帳號所有 Session 立即失效。
+- 密碼交付方式待確認（由管理員私下告知）。
+
+### 17.3 存取紀錄（簡易版）
+
+- 寫入 `access_logs` 表，只能新增，不提供修改與刪除的 API。
+- 各功能 API 在關鍵動作時呼叫 `core` 的 `log_access()`。
+- 記錄事件：登入成功、登入失敗、帳號鎖定、登出、閒置登出、查看履歷詳情、下載附件、匯出 PDF、封存、還原、永久刪除、帳號新增、停用、重設密碼、解除鎖定。
+- 只記「誰、何時、做了什麼、對象編號、來源 IP」，不記履歷內容或個資欄位。
+- MVP 不做查詢頁，需要時由管理員查資料庫。
+- 保留兩年。超過兩年的紀錄由系統於啟動時清除；兩年內的紀錄資料庫層禁止刪除。
+- 負責人：欣芮提供寫入函式與資料表；各功能負責人在自己的 API 呼叫。
+
+### 17.4 部門、登入失效提示與轉寄清單
+
+- **部門是固定清單**，存於 `departments` 表，`users.department_id` 與 `jobs.department_id` 為外鍵（migration 0004）。用人主管與職缺都只能從清單中選擇；停用的部門不能再指派。新增部門以新的 migration 加入，不開放一般介面新增。
+- **登入失效提示**：Session 被撤銷時，後端依原因回傳錯誤碼，登入頁顯示對應文字。
+  - 閒置逾時（`SESSION_IDLE_TIMEOUT`）：「閒置過久，已自動登出，請重新登入」
+  - 管理員重設密碼（`SESSION_PASSWORD_RESET`）：「密碼已被重設，請使用新密碼重新登入」
+  - 帳號停用（`SESSION_DISABLED`）：「此帳號已停用，請聯絡系統管理員」
+  - 其他撤銷原因回到一般的「請重新登入」，不顯示額外提示。
+- **轉寄收件人清單**：`GET /api/lookup/managers` 只給系統管理員與招募專員，回傳啟用中的用人主管（姓名、部門）。用人主管本身回 403。停用的主管不會出現在清單中。
+
+## 18. 修改方式
 
 - 修改分頁、角色、命名或分工：先在群組提出，確認後更新本文件，再改程式碼。
 - 程式碼與本文件不一致時，以本文件為準，並修正程式碼或提出修訂。
+
+
+## 19. 上線前檢查
+
+以下項目在對應功能完成或部署前必須處理。標示「必須」的未完成，不得上線。
+
+| 項目 | 何時必須完成 | 說明 |
+|---|---|---|
+| 永久刪除時同時刪除 `.eml` 與附件檔案 | 必須：P05 永久刪除功能完成前 | 資料庫級聯只刪列，磁碟上的檔案要另外刪除，並寫入存取紀錄 |
+| 反向代理傳遞 `X-Forwarded-For`，uvicorn 信任代理 | 必須：部署到 Nginx 之前 | 否則所有使用者共用同一 IP，登入 IP 限制會互相影響。uvicorn 需加 `--proxy-headers --forwarded-allow-ips=<代理位址>` |
+| 存取日誌不記錄 query string | 必須：部署之前 | 搜尋關鍵字與個資可能出現在網址中 |
+| `data/app.db` 權限設為 600；磁碟與備份加密 | 必須：放入真實資料之前 | 資料庫含所有履歷 |
+| 正式環境 Cookie 維持 `Secure` | 必須：部署之前 | 不設 `TL_COOKIE_SECURE=0` |
+| 開發與測試不使用真實個資 | 持續 | 測試資料一律為合成資料 |
+| 部門清單由 PM 確認完整 | 必須：正式使用前 | 目前只有規格書出現的「研發部」「營運部」 |
+| 履歷保存期限由 PM 與法務決定 | 必須：正式使用前 | 目前只有存取紀錄有保存規則 |
+
+## 20. 響應式版面
+
+- **支援寬度**：筆電（1280px 起）與桌機（1920px 以上）。1024px 以上可正常操作；低於 1024px 不支援，整頁以水平捲動呈現。
+- **不做手機版面**。履歷篩選、多欄表格與多欄表單不適合手機操作。
+- **側邊選單**：寬度小於 1200px 時自動收合成圖示，可手動展開。
+- **內容間距**：1280px 以下 24px，1440px 以上 32px，1920px 以上 40px／56px（左右）。
+- **表格**：欄位多時在表格內水平捲動，不讓整頁捲動。
+- **標題列**：寬度小於 1280px 時隱藏品牌副標題，保留使用者資訊與登出。
+- **登入頁**：寬度小於 1024px 時品牌區塊收起。
+
+## 21. 部門清單與資料設計
+
+### 21.1 為什麼用外鍵，不用文字
+
+| 比較 | 文字欄位 | 外鍵 `department_id`（採用） |
+|---|---|---|
+| 錯字 | 可能存入「研發部」「研發」 | 不可能，只能選清單 |
+| 部門改名 | 歷史資料要逐筆改 | 只改部門表一筆 |
+| 停用部門 | 要靠觸發器與文字比對 | 以 `is_active` 控制新指派 |
+| 報表分組 | 文字比對，容易出錯 | 以 id 分組 |
+
+### 21.2 部門清單與來源
+
+| 部門 | 來源 | 狀態 |
+|---|---|---|
+| 研發部 | 規格書截圖（職缺與負責人、帳號） | 已確認 |
+| 營運部 | 規格書截圖（門市兼職人員） | 已確認 |
+| 人資部 | 訪談逐字稿（招募專員所在部門） | 已確認 |
+| 業務部 | 職缺說明（業務專員） | 推論，待 PM 確認 |
+| 行政部 | 職缺說明（行政專員） | 推論，待 PM 確認 |
+| 財務部、法務部、總經理室 | 一般企業常見，資料中未出現 | 未加入，待 PM 決定 |
+
+- 目前沒有可用的既有履歷：`data/emails/` 為空，履歷本身也沒有部門欄位。部門清單只能從上表的來源整理。
+- 上表「待 PM 確認」的部門若不屬於公司，請停用（`is_active = 0`），不要刪除，因為既有關聯會受影響。
+- 新增部門：以新的 migration 寫入 `departments`。
