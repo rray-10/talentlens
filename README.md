@@ -47,14 +47,6 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-**建立第一個管理員**（密碼由系統產生，只會印出一次，請記下來）：
-
-```bash
-.venv/bin/python -m backend.features.accounts.seed --name 系統管理員 --email admin@example.com
-```
-
-加上 `--demo` 會另外建立招募專員與用人主管的示範帳號（`@demo.local`）。
-
 **前端**：
 
 ```bash
@@ -62,14 +54,51 @@ cd frontend
 npm install
 ```
 
-### 資料庫版本錯誤
+**建立資料**（下方「建立開發資料」）。
 
-若啟動後端時出現「資料庫版本為 …，與程式預期不符」，代表 `data/app.db` 是舊版結構建立的。開發資料可以直接重建：
+## 從舊版更新（拉取 stag 後必做）
+
+資料庫結構在 v3 已經定案。如果你的 `data/app.db` 是舊版建立的，啟動後端時會看到「資料庫版本為 …，與程式預期不符」並停止。這時要清除資料庫，重新建立資料。
+
+**步驟（在專案根目錄）**：
 
 ```bash
-rm data/app.db
-.venv/bin/python -m backend.features.accounts.seed --name 系統管理員 --email admin@example.com
+git pull origin stag                       # 1. 拉取最新程式
+.venv/bin/pip install -r requirements.txt  # 2. 更新後端套件
+cd frontend && npm install && cd ..        # 3. 更新前端套件
+# 4. 停止正在執行的 uvicorn 與 vite（Ctrl+C）
+rm data/app.db                             # 5. 清除舊資料庫（Windows：del data\app.db）
 ```
+
+然後依「建立開發資料」重新建立資料。
+
+## 建立開發資料
+
+以下步驟的順序很重要，請照做。
+
+```bash
+# 1. 建立系統管理員（密碼只顯示一次，請記下來）
+.venv/bin/python -m backend.features.accounts.seed --name 系統管理員 --email admin@example.com
+
+# 2. 寫入種子資料：部門組別、測試人員、七個職缺（可重複執行，結果一致）
+.venv/bin/python -m backend.seed load
+```
+
+`load` 會建立一位招募專員與四位用人主管（研發部、營運部、業務部、行政部），以及七個職缺。新建立的帳號會印出初始密碼，只顯示一次。
+
+**移除種子資料**（保留資料庫其他內容）：
+
+```bash
+.venv/bin/python -m backend.seed clear
+```
+
+**忘記管理員密碼**：
+
+```bash
+.venv/bin/python -m backend.features.accounts.seed reset-password --email admin@example.com
+```
+
+**履歷測試資料**（阿崴的畫面）目前只能寫入空資料庫，與上面的種子資料不能同時使用，請先詢問阿崴或等待調整。
 
 ## 日常開發
 
