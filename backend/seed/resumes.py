@@ -165,6 +165,9 @@ def add_resumes(
         )
         if job_id is None and status != "待篩選":
             status = "待篩選"  # 待指派的履歷尚未對應職缺，不會進入轉寄流程
+        # 讓面試中的一部分直接成為已錄取（不改動上面的隨機抽取，資料其餘部分維持不變）
+        if status == "面試中" and i % 3 == 0:
+            status = "已錄取"
         archived = rng.random() < 0.1
         row = {
             "job_id": job_id,
@@ -189,6 +192,8 @@ def add_resumes(
         cols = ", ".join(row)
         cur = conn.execute(f"INSERT INTO resumes ({cols}) VALUES ({', '.join('?' for _ in row)})", list(row.values()))
         resume_id = cur.lastrowid
+        # 狀態歷程的「建立」時間與收件時間一致（觸發器預設為寫入當下），週報的漏斗才會落在正確的週
+        conn.execute("UPDATE status_history SET changed_at = ? WHERE resume_id = ?", (row["received_at"], resume_id))
         _add_details(conn, rng, resume_id, row, received, parse_failed, recruiter_id)
         if not parse_failed:
             conn.executemany(
@@ -199,9 +204,11 @@ def add_resumes(
         if status in ("已轉寄主管", "面試中", "已錄取") or (status == "未錄取" and rng.random() < 0.3):
             # 轉寄給該職缺的用人主管（職缺指定的預設收件人）
             manager = job_manager[job_id]
+            # 轉寄時間緊接在收件之後（預設會是種子資料產生的當下，會讓過去各週的轉寄數都是 0）
+            sent_at = (received + timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S")
             conn.execute(
-                "INSERT INTO forwards (batch_id, resume_id, sender_id, recipient_id, subject, result)"
-                " VALUES (?, ?, ?, ?, '[履歷推薦]', '成功')",
-                (f"dev-{resume_id}", resume_id, recruiter_id, manager),
+                "INSERT INTO forwards (batch_id, resume_id, sender_id, recipient_id, subject, result, sent_at)"
+                " VALUES (?, ?, ?, ?, '[履歷推薦]', '成功', ?)",
+                (f"dev-{resume_id}", resume_id, recruiter_id, manager, sent_at),
             )
     return written

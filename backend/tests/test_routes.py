@@ -12,7 +12,6 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from backend.features.common.database import get_db
 from backend.features.common.session import current_user_id
 from backend.features.dashboard.router import get_today
 from backend.features.forwarding.mailer import SimulatedMailer, get_mailer
@@ -31,23 +30,17 @@ class RouteTests(unittest.TestCase):
         src.close()
 
         self.mailer = SimulatedMailer()
-        app.dependency_overrides[get_db] = self._db
+        # 路由各自依 app.state.db_path 開連線（見 dashboard/forwarding router），測試改指向暫存檔
+        self._old_db_path = app.state.db_path
+        app.state.db_path = Path(self.path)
         app.dependency_overrides[get_mailer] = lambda: self.mailer
         app.dependency_overrides[get_today] = lambda: date(2026, 12, 7)
         self.client = TestClient(app)
 
     def tearDown(self) -> None:
+        app.state.db_path = self._old_db_path
         app.dependency_overrides.clear()
         shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _db(self):
-        conn = sqlite3.connect(self.path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        try:
-            yield conn
-        finally:
-            conn.close()
 
     def as_user(self, user_id: int) -> None:
         app.dependency_overrides[current_user_id] = lambda: user_id
