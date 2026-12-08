@@ -112,3 +112,21 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
   throw new ApiError(response.status, error.code, error.message);
 }
+
+/** 下載二進位檔（例如週報 PDF）。錯誤處理與 apiRequest 相同。 */
+export async function apiDownload(path: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`);
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', '網路連線失敗');
+  }
+  if (response.ok) {
+    return response.blob();
+  }
+  const error = await readErrorBody(response);
+  if (response.status === 401) {
+    unauthorizedHandler();
+  }
+  throw new ApiError(response.status, error.code, error.message);
+}

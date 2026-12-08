@@ -1,13 +1,14 @@
 // P02 首頁儀表板（前端 D，交接後由阿圭負責）
 // 四張即時卡片、近四週收件趨勢、週報統計。資料來源目前為假資料，見 features/dashboard/dashboardService.ts。
 import { useMemo, useState } from 'react';
-import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
-import { Space } from 'antd';
+import { keepPreviousData, useMutation, useQueries, useQuery } from '@tanstack/react-query';
+import { message, Space, Typography } from 'antd';
+import { useAuthContext } from '../../auth/AuthProvider';
 import { PageHeader } from '../../components/PageHeader';
 import { StatCards } from '../../features/dashboard/StatCards';
 import { TrendChart, type TrendSeries } from '../../features/dashboard/TrendChart';
 import { WeeklyReport } from '../../features/dashboard/WeeklyReport';
-import { getCards, getJobs, getReport, getTrend } from '../../features/dashboard/dashboardService';
+import { downloadReportPdf, getCards, getJobs, getReport, getTrend } from '../../features/dashboard/dashboardService';
 import { lastWeekPeriod, taipeiToday, thisMonday, validatePeriod } from '../../features/dashboard/period';
 import type { Period } from '../../features/dashboard/types';
 
@@ -49,6 +50,21 @@ export function DashboardPage() {
     placeholderData: keepPreviousData,
   });
 
+  const { user } = useAuthContext();
+  const exportMutation = useMutation({
+    mutationFn: () => downloadReportPdf(period, reportJobIds),
+    onSuccess: (blob) => {
+      const compact = (iso: string) => iso.replace(/-/g, '');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `招募統計_${compact(period.start)}_${compact(period.end)}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    onError: (error: Error) => message.error(`匯出失敗：${error.message}`),
+  });
+
   return (
     <>
       <PageHeader title="首頁" />
@@ -64,14 +80,20 @@ export function DashboardPage() {
 
         <WeeklyReport
           report={reportQuery.data}
-          loading={reportQuery.isFetching}
           period={period}
           periodError={periodError}
           jobs={jobsQuery.data ?? []}
           selectedJobIds={reportJobIds}
+          exporting={exportMutation.isPending}
           onPeriodChange={setPeriod}
           onJobsChange={setReportJobIds}
+          onExport={() => exportMutation.mutate()}
         />
+
+        {/* 資料範圍備註：小字，不佔版面重點 */}
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {user?.role === 'admin' ? '資料範圍：全部職缺（包含「未分類」）' : '資料範圍：負責職缺'}
+        </Typography.Text>
       </Space>
     </>
   );

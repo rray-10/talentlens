@@ -1,6 +1,7 @@
 // 首頁統計的資料來源。
 // 第一階段：使用假資料（與 auth/authConfig.ts 的 'mock' 模式相同做法）。
 // 接後端時，只改這個檔案內部的實作；頁面與元件不需修改。
+import { apiDownload } from '../../api/client';
 import type { DashboardCards, JobOption, Period, TrendWeek, WeeklyReport } from './types';
 
 const delay = <T,>(value: T): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(value), 150));
@@ -84,11 +85,13 @@ export function getReport(period: Period, jobIds: number[]): Promise<WeeklyRepor
       rates: { forwarded: rate(f, r), interview: rate(iv, f), hired: rate(h, iv) },
     };
   });
+  const prevReceived = n(37);
+  const prevForwarded = n(14);
+  const prevInterview = n(5);
+  const prevHired = n(1);
   return delay({
     period,
     previous_period: { start: period.start, end: period.end },
-    summary: { received, parse_failed: 2, forwarded, archived: n(15) },
-    previous_summary: { received: n(37), parse_failed: 1, forwarded: n(14), archived: n(11) },
     archive_reasons: [
       { label: '已錄取', count: 3 },
       { label: '已婉拒', count: 4 },
@@ -112,5 +115,22 @@ export function getReport(period: Period, jobIds: number[]): Promise<WeeklyRepor
       },
       by_job: byJob,
     },
+    previous_funnel: {
+      total: {
+        received: prevReceived,
+        forwarded: prevForwarded,
+        interview: prevInterview,
+        hired: prevHired,
+        rates: { forwarded: rate(prevForwarded, prevReceived), interview: rate(prevInterview, prevForwarded), hired: rate(prevHired, prevInterview) },
+      },
+    },
+    generated_at: '2026-12-08 12:00',
   });
+}
+
+/** 週報 PDF：呼叫後端 /dashboard/report.pdf（需登入；登入 API 完成前會回 401）。 */
+export function downloadReportPdf(period: Period, jobIds: number[]): Promise<Blob> {
+  const params = new URLSearchParams({ start: period.start, end: period.end });
+  jobIds.forEach((id) => params.append('job_ids', String(id)));
+  return apiDownload(`/dashboard/report.pdf?${params.toString()}`);
 }

@@ -11,10 +11,13 @@ from datetime import date
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from urllib.parse import quote
 
 from ..common.database import get_db
 from ..common.errors import AppError
 from ..common.session import current_user_id
+from .pdf import render_report_pdf
 from .service import Period, cards, report, taipei_today, visible_jobs, weekly_trend
 
 router = APIRouter(prefix="/dashboard", tags=["首頁統計"])
@@ -65,6 +68,34 @@ def get_report(
         return report(conn, user_id, Period(start, end), job_ids)
     except AppError as exc:
         _raise(exc)
+
+
+@router.get("/report.pdf")
+def get_report_pdf(
+    start: date,
+    end: date,
+    job_ids: Optional[List[int]] = Query(default=None),
+    user_id: int = Depends(current_user_id),
+    conn=Depends(get_db),
+) -> Response:
+    """週報 PDF（US-15）：與畫面共用 report() 資料，權限同週報。"""
+    try:
+        data = report(conn, user_id, Period(start, end), job_ids)
+    except AppError as exc:
+        _raise(exc)
+    exporter = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()["name"]
+    if job_ids:
+        titles = [row["title"] for row in data["funnel"]["by_job"]]
+        job_label = "、".join(titles) if titles else "（期間內無資料）"
+    else:
+        job_label = "全部職缺"
+    pdf = render_report_pdf(data, exporter=exporter, job_label=job_label)
+    filename = f"招募統計_{start:%Y%m%d}_{end:%Y%m%d}.pdf"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
 
 
 @router.get("/jobs")

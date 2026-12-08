@@ -19,13 +19,6 @@ export interface Period {
   end: string; // YYYY-MM-DD，含
 }
 
-export interface SummaryCounts {
-  received: number;
-  parse_failed: number;
-  forwarded: number;
-  archived: number;
-}
-
 export interface LabelCount {
   label: string;
   count: number;
@@ -58,14 +51,15 @@ export interface FunnelTotal extends FunnelCounts {
 export interface WeeklyReport {
   period: Period;
   previous_period: Period;
-  summary: SummaryCounts;
-  previous_summary: SummaryCounts;
   archive_reasons: LabelCount[];
   status_counts: LabelCount[];
   funnel: {
     total: FunnelTotal;
     by_job: FunnelRow[];
   };
+  previous_funnel: { total: FunnelTotal };
+  /** 資料時間（台北時間 YYYY-MM-DD HH:MM）；各狀態人數為此時的目前狀態 */
+  generated_at: string;
 }
 
 export interface JobOption {

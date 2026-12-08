@@ -100,6 +100,19 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(res.json()["summary"]["received"], 5)
         self.assertEqual(res.json()["funnel"]["total"]["hired"], 1)
 
+    def test_report_pdf_ok(self):
+        self.as_user(1)
+        res = self.client.get("/dashboard/report.pdf", params={"start": "2026-11-30", "end": "2026-12-06"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.headers["content-type"], "application/pdf")
+        self.assertTrue(res.content.startswith(b"%PDF"))
+        self.assertIn("filename*=UTF-8''", res.headers["content-disposition"])
+
+    def test_report_pdf_manager_is_403(self):
+        self.as_user(4)
+        res = self.client.get("/dashboard/report.pdf", params={"start": "2026-11-30", "end": "2026-12-06"})
+        self.assertEqual(res.status_code, 403)
+
     def test_jobs_recruiter_sees_own_only(self):
         self.as_user(2)
         self.assertEqual(self.client.get("/dashboard/jobs").json(), [{"id": 1, "title": "後端工程師"}])

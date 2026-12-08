@@ -5,24 +5,26 @@ import { Button, Card, Col, Input, Row, Select, Space, Statistic, Table, Tooltip
 import type { ColumnsType } from 'antd/es/table';
 import { FunnelChart } from './FunnelChart';
 import { formatRate } from './period';
-import type { FunnelRow, JobOption, LabelCount, Period, SummaryCounts, WeeklyReport as Report } from './types';
+import type { FunnelRow, FunnelTotal, JobOption, LabelCount, Period, WeeklyReport as Report } from './types';
 
 export interface WeeklyReportProps {
   report: Report | undefined;
-  loading: boolean;
   period: Period;
   periodError: string | null;
   jobs: JobOption[];
   selectedJobIds: number[];
+  exporting: boolean;
   onPeriodChange: (period: Period) => void;
   onJobsChange: (jobIds: number[]) => void;
+  onExport: () => void;
 }
 
-const SUMMARY_LABELS: Array<{ key: keyof SummaryCounts; label: string }> = [
+/** 摘要卡片與漏斗四階段一致 */
+const STAGE_CARDS: Array<{ key: keyof FunnelTotal & ('received' | 'forwarded' | 'interview' | 'hired'); label: string }> = [
   { key: 'received', label: '收到履歷' },
-  { key: 'parse_failed', label: '解析失敗' },
   { key: 'forwarded', label: '成功轉寄主管' },
-  { key: 'archived', label: '封存' },
+  { key: 'interview', label: '面試中' },
+  { key: 'hired', label: '已錄取' },
 ];
 
 function diffText(current: number, previous: number): string {
@@ -51,7 +53,7 @@ function LabelTable({ title, head, rows }: { title: string; head: string; rows: 
 }
 
 export function WeeklyReport(props: WeeklyReportProps) {
-  const { report, period, periodError, jobs, selectedJobIds, onPeriodChange, onJobsChange } = props;
+  const { report, period, periodError, jobs, selectedJobIds, exporting, onPeriodChange, onJobsChange, onExport } = props;
 
   const compareColumns: ColumnsType<FunnelRow> = [
     { title: '職缺', dataIndex: 'title', width: 200 },
@@ -82,9 +84,9 @@ export function WeeklyReport(props: WeeklyReportProps) {
     <Card
       title="週報統計"
       extra={
-        <Tooltip title="PDF 匯出待後端完成後開放">
-          <Button disabled>匯出 PDF</Button>
-        </Tooltip>
+        <Button onClick={onExport} loading={exporting} disabled={!report || periodError !== null || exporting}>
+          {exporting ? '匯出中…' : '匯出 PDF'}
+        </Button>
       }
     >
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
@@ -132,11 +134,11 @@ export function WeeklyReport(props: WeeklyReportProps) {
         {report && !periodError && (
           <>
             <Row gutter={[16, 16]}>
-              {SUMMARY_LABELS.map(({ key, label }) => (
+              {STAGE_CARDS.map(({ key, label }) => (
                 <Col xs={12} xl={6} key={key}>
                   <Card size="small">
-                    <Statistic title={label} value={report.summary[key]} />
-                    <Typography.Text type="secondary">{diffText(report.summary[key], report.previous_summary[key])}</Typography.Text>
+                    <Statistic title={label} value={report.funnel.total[key]} />
+                    <Typography.Text type="secondary">{diffText(report.funnel.total[key], report.previous_funnel.total[key])}</Typography.Text>
                   </Card>
                 </Col>
               ))}
@@ -183,7 +185,7 @@ export function WeeklyReport(props: WeeklyReportProps) {
                 <LabelTable title="封存數（依原因）" head="封存原因" rows={report.archive_reasons} />
               </Col>
               <Col xs={24} xl={12}>
-                <LabelTable title="各狀態人數" head="狀態" rows={report.status_counts} />
+                <LabelTable title={`各狀態人數（截至 ${report.generated_at}，目前狀態）`} head="狀態" rows={report.status_counts} />
               </Col>
             </Row>
           </>

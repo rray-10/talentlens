@@ -323,4 +323,7 @@ def report(
         "archive_reasons": _archive_reasons(conn, user_id, period, job_ids),
         "status_counts": _status_counts(conn, user_id, period, job_ids),
         "funnel": funnel(conn, user_id, period, job_ids),
+        "previous_funnel": funnel(conn, user_id, prev, job_ids),
+        # 資料時間：統計查詢當下的台北時間（各狀態人數為目前狀態，需標示）
+        "generated_at": datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M"),
     }

@@ -153,7 +153,7 @@ export function TrendChart({ series, jobs, selectedJobIds, onChange }: TrendChar
             const d = s.weeks.map((w, i) => `${i === 0 ? 'M' : 'L'}${xOf(i)},${yOf(w.count)}`).join(' ');
             return (
               <g key={s.key}>
-                <path d={d} fill="none" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" style={{ stroke: color }} />
+                <path d={d} fill="none" strokeWidth={1.25} strokeLinejoin="round" strokeLinecap="round" style={{ stroke: color }} />
                 {s.weeks.map((w, i) => {
                   const cx = xOf(i);
                   const cy = yOf(w.count);
@@ -162,18 +162,18 @@ export function TrendChart({ series, jobs, selectedJobIds, onChange }: TrendChar
                       <circle
                         cx={cx}
                         cy={cy}
-                        r={w.current ? 6 : 4.5}
-                        strokeWidth={2}
+                        r={w.current ? 4 : 3}
+                        strokeWidth={1.25}
                         style={{
                           fill: w.current ? 'var(--tl-chart-current)' : 'var(--tl-chart-panel)',
                           stroke: w.current ? 'var(--tl-chart-current)' : color,
                         }}
                       />
-                      <text x={cx} y={cy - 12} textAnchor="middle" fontSize={12} fontWeight={700} style={{ fill: 'var(--tl-text)' }}>
+                      <text x={cx} y={cy - 10} textAnchor="middle" fontSize={11} style={{ fill: 'var(--tl-text)' }}>
                         {w.count}
                       </text>
                       {/* 滑鼠移上去顯示起訖日與件數（原生 tooltip） */}
-                      <title>{`${w.start} ～ ${w.end}：${w.count} 封`}</title>
+                      <title>{`${isTotal ? '' : `${s.label} `}${dateLabel(w.start)}–${dateLabel(w.end)}：${w.count} 封`}</title>
                     </g>
                   );
                 })}
@@ -188,14 +188,13 @@ export function TrendChart({ series, jobs, selectedJobIds, onChange }: TrendChar
                 x={xOf(i)}
                 y={PAD.top + plotH + 20}
                 textAnchor="middle"
-                fontSize={12}
+                fontSize={11}
                 style={{ fill: w.current ? 'var(--tl-chart-current)' : 'var(--tl-muted)' }}
-                fontWeight={w.current ? 700 : 400}
               >
                 {`${dateLabel(w.start)}–${dateLabel(w.end)}`}
               </text>
               {w.current && (
-                <text x={xOf(i)} y={PAD.top + plotH + 38} textAnchor="middle" fontSize={12} fontWeight={700} style={{ fill: 'var(--tl-chart-current)' }}>
+                <text x={xOf(i)} y={PAD.top + plotH + 38} textAnchor="middle" fontSize={11} style={{ fill: 'var(--tl-chart-current)' }}>
                   （本週）
                 </text>
               )}

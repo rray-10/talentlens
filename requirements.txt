@@ -2,3 +2,4 @@
 uvicorn
 httpx  # 測試用（FastAPI TestClient）
 
+reportlab==4.1.0
