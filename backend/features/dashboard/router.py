@@ -84,12 +84,14 @@ def get_report_pdf(
     except AppError as exc:
         _raise(exc)
     exporter = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()["name"]
-    if job_ids:
+    # 與畫面一致：未選職缺為總計一張漏斗；有選職缺則每個職缺各一張
+    per_job = bool(job_ids)
+    if per_job:
         titles = [row["title"] for row in data["funnel"]["by_job"]]
         job_label = "、".join(titles) if titles else "（期間內無資料）"
     else:
         job_label = "全部職缺"
-    pdf = render_report_pdf(data, exporter=exporter, job_label=job_label)
+    pdf = render_report_pdf(data, exporter=exporter, job_label=job_label, per_job=per_job)
     filename = f"招募統計_{start:%Y%m%d}_{end:%Y%m%d}.pdf"
     return Response(
         content=pdf,

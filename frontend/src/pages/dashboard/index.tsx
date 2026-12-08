@@ -1,5 +1,5 @@
 // P02 首頁（儀表板）：即時工作概況（四張卡片、近四週趨勢）與週報統計。
-// 不顯示大標題；頁面識別由導覽與 document 標題提供。資料為 Mock Data，見 features/dashboard/dashboardService.ts。
+// 不顯示大標題；頁面識別由導覽與 document 標題提供。資料來自 /api/dashboard，見 features/dashboard/dashboardService.ts。
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import { message, Skeleton, Space, Typography } from 'antd';
@@ -9,7 +9,7 @@ import { StatCards } from '../../features/dashboard/StatCards';
 import { TrendChart, type TrendSeries } from '../../features/dashboard/TrendChart';
 import { WeeklyReport } from '../../features/dashboard/WeeklyReport';
 import { downloadReportPdf, getCards, getJobs, getReport, getTrend } from '../../features/dashboard/dashboardService';
-import { lastWeekPeriod, taipeiToday, thisMonday, validatePeriod } from '../../features/dashboard/period';
+import { lastWeekPeriod, taipeiToday, validatePeriod } from '../../features/dashboard/period';
 import type { Period } from '../../features/dashboard/types';
 
 function errorText(error: unknown): string {
@@ -28,14 +28,14 @@ export function DashboardPage() {
   const cardsQuery = useQuery({ queryKey: ['dashboard', 'cards'], queryFn: getCards });
   // 趨勢圖：未選職缺時查總計；多選時每個職缺各查一次，各自一條線
   const trendTotalQuery = useQuery({
-    queryKey: ['dashboard', 'trend', thisMonday(today), 'total'],
-    queryFn: () => getTrend([], thisMonday(today)),
+    queryKey: ['dashboard', 'trend', 'total'],
+    queryFn: () => getTrend([]),
     enabled: trendJobIds.length === 0,
   });
   const trendJobQueries = useQueries({
     queries: trendJobIds.map((id) => ({
-      queryKey: ['dashboard', 'trend', thisMonday(today), 'job', id],
-      queryFn: () => getTrend([id], thisMonday(today)),
+      queryKey: ['dashboard', 'trend', 'job', id],
+      queryFn: () => getTrend([id]),
     })),
   });
   const reportQuery = useQuery({
