@@ -88,11 +88,19 @@ rm data/app.db                             # 5. 清除舊資料庫（Windows：d
 
 履歷筆數可以調整：`--resumes 200`；不要履歷用 `--resumes 0`。內容固定，每台電腦產生的資料相同。
 
-**移除種子資料**（保留資料庫其他內容）：
+**移除種子履歷**（測試帳號、職缺、組別都保留，可以照常登入；之後再執行 `load` 會重新產生履歷）：
 
 ```bash
 .venv/bin/python -m backend.seed clear
 ```
+
+**完整移除種子資料**（另外移除種子職缺與組別，並停用測試帳號；資料庫其他內容保留）：
+
+```bash
+.venv/bin/python -m backend.seed clear --all
+```
+
+完整移除後，測試帳號會無法登入。重新執行 `load` 會啟用帳號，密碼沿用原本那組；要改密碼，先 `load` 再 `reset-password`。
 
 **忘記管理員密碼**：
 

@@ -1,7 +1,8 @@
 # 種子資料的寫入與清除（版本見 dataset.py）。
 #   load：建立或補齊資料，可重複執行（已存在的會對齊成種子內容，不會重複建立）
-#   clear：移除種子的職缺與組別，並停用種子帳號（帳號不可刪除，只能停用）
-# 注意：clear 不會刪除有履歷的職缺；若種子帳號仍被其他職缺引用，會回報原因並停止。
+#   clear：只移除種子履歷（含附件），職缺、組別與帳號保留，測試帳號仍可登入
+#   clear(full=True)：另外移除種子的職缺與組別，並停用種子帳號（帳號不可刪除，只能停用）
+# 注意：完整清除不會刪除有履歷的職缺；若種子帳號仍被其他職缺引用，會回報原因並略過。
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -123,7 +124,8 @@ def load(path: Path = DB_PATH, resumes: int = 80) -> Dict[str, Any]:
     return report
 
 
-def clear(path: Path = DB_PATH) -> Dict[str, Any]:
+def clear(path: Path = DB_PATH, full: bool = False) -> Dict[str, Any]:
+    """預設只移除種子履歷；full=True 時另外移除種子職缺、組別並停用種子帳號。"""
     if not path.exists():
         raise FileNotFoundError(f"找不到資料庫：{path}")
     conn = get_conn(path)
@@ -153,6 +155,9 @@ def clear(path: Path = DB_PATH) -> Dict[str, Any]:
                     target.unlink()
         if resume_ids:
             report["removed"].append(f"履歷：{len(resume_ids)} 筆（種子履歷）")
+
+        if not full:
+            return report
 
         for job in JOBS:
             row = conn.execute("SELECT id FROM jobs WHERE title = ?", (job["title"],)).fetchone()
