@@ -1,5 +1,5 @@
 // 履歷 API 的請求函式與型別（P03 履歷列表、P04 履歷詳情）
-import type { ResumeStatus, SourceChannel } from '../lib/constants';
+import type { ArchiveReason, ResumeStatus, SourceChannel } from '../lib/constants';
 import { apiRequest } from './client';
 
 /** 列表一列。解析不到的欄位為 null（畫面顯示「未解析」） */
@@ -26,6 +26,10 @@ export interface ResumeListItem {
   /** 重複投遞時為前一筆履歷 id */
   duplicate_of: number | null;
   is_read: boolean;
+  /** 只有 P05 已封存列表才有（ISO 8601）；P03 不回傳 */
+  archived_at?: string | null;
+  /** 只有 P05 已封存列表才有；P03 不回傳 */
+  archive_reason?: string | null;
 }
 
 export interface ResumeListResponse {
@@ -109,6 +113,24 @@ export function batchChangeResumeStatus(
   });
 }
 
+/** 封存（P04）。原因必填；已封存 409、無權限 403，皆拋出 ApiError */
+export function archiveResume(id: number, reason: ArchiveReason): Promise<{ id: number; archived: boolean }> {
+  return apiRequest(`/resumes/${id}/archive`, { method: 'POST', body: { reason } });
+}
+
+/** 還原（P04、P05）。狀態回到封存前；未封存 409 */
+export function restoreResume(id: number): Promise<{ id: number; archived: boolean }> {
+  return apiRequest(`/resumes/${id}/restore`, { method: 'POST' });
+}
+
+/** 批次封存（P03）。部分失敗不拋錯，失敗的筆數與原因在 failed */
+export function batchArchiveResumes(ids: number[], reason: ArchiveReason): Promise<BatchStatusResponse> {
+  return apiRequest<BatchStatusResponse>('/resumes/batch-archive', {
+    method: 'POST',
+    body: { ids, reason },
+  });
+}
+
 /** 篩選列「應徵職缺」的選項；id 為 null 代表「未分類」（只有 admin 會有） */
 export interface JobOption {
   id: number | null;
@@ -122,6 +144,17 @@ export function fetchJobOptions(): Promise<{ items: JobOption[] }> {
 export function fetchResumeList(params: ResumeListParams): Promise<ResumeListResponse> {
   const query = toSearchParams(params).toString();
   return apiRequest<ResumeListResponse>(`/resumes${query === '' ? '' : `?${query}`}`);
+}
+
+/** P05 已封存列表；條件與 P03 相同。用人主管 403 */
+export function fetchArchivedResumeList(params: ResumeListParams): Promise<ResumeListResponse> {
+  const query = toSearchParams(params).toString();
+  return apiRequest(`/resumes/archived${query === '' ? '' : `?${query}`}`);
+}
+
+/** 永久刪除（P05，僅系統管理員）。未封存 409；成功後 files_failed 為檔案刪除失敗筆數 */
+export function permanentDeleteResume(id: number): Promise<{ id: number; deleted: boolean; files_failed: number }> {
+  return apiRequest(`/resumes/${id}/permanent-delete`, { method: 'POST' });
 }
 
 // ---------- P04 履歷詳情 ----------

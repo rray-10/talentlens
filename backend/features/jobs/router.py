@@ -78,16 +78,16 @@ def update_job(
 @router.post("/{job_id}/close")
 def close_job(
     job_id: int,
-    _user: CurrentUser = Depends(require_role("admin")),
+    user: CurrentUser = Depends(require_role("admin")),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    return {"job": service.set_open(conn, job_id, False)}
+    return {"job": service.set_open(conn, user.id, job_id, False)}
 
 
 @router.post("/{job_id}/open")
 def open_job(
     job_id: int,
-    _user: CurrentUser = Depends(require_role("admin")),
+    user: CurrentUser = Depends(require_role("admin")),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    return {"job": service.set_open(conn, job_id, True)}
+    return {"job": service.set_open(conn, user.id, job_id, True)}

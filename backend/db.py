@@ -1,4 +1,5 @@
 ﻿# SQLite 建表、migration 與連線（平台層，只有欣芮修改）
+import os
 import sqlite3
 from pathlib import Path
 from typing import Optional
@@ -69,14 +70,18 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
 
 
 def init_db(path: Optional[Path] = None) -> None:
+    """第一次建立時依 schema.sql 建表，之後每次啟動都只套用新的 migration。
+    新建立的資料庫檔案權限設為 600（只有擁有者可讀寫），因為內含所有個資。"""
     path = DB_PATH if path is None else path
-    """第一次建立時依 schema.sql 建表，之後每次啟動都只套用新的 migration。"""
     path.parent.mkdir(parents=True, exist_ok=True)
+    created = not path.exists()
     conn = get_conn(path)
     try:
         if not _table_exists(conn, "users"):
             conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         _apply_migrations(conn)
+        if created and os.name == "posix":
+            os.chmod(path, 0o600)
     finally:
         conn.close()
 

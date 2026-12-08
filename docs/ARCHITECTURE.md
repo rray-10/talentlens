@@ -361,6 +361,8 @@ hr-homework/
 - 保留兩年。超過兩年的紀錄由系統於啟動時清除；兩年內的紀錄資料庫層禁止刪除。
 - 負責人：欣芮提供寫入函式與資料表；各功能負責人在自己的 API 呼叫。
 
+- Session 保留：已撤銷或最後活動超過 7 天的 Session 會於啟動時清除（`purge_expired_sessions`）。保留期間內仍可顯示閒置登出等提示。
+
 ### 17.4 部門、登入失效提示與轉寄清單
 
 - **部門是固定清單**，存於 `departments` 表，`users.department_id` 與 `jobs.department_id` 為外鍵（migration 0004）。用人主管與職缺都只能從清單中選擇；停用的部門不能再指派。新增部門以新的 migration 加入，不開放一般介面新增。

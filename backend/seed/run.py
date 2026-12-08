@@ -56,7 +56,7 @@ def load(path: Path = DB_PATH, resumes: int = 80) -> Dict[str, Any]:
             ).fetchone()
             label = f"組別：{dept_name}／{team_name}"
             if row is None:
-                org.create_team(conn, team_name, dept_id)
+                org.create_team(conn, None, team_name, dept_id)
                 report["created"].append(label)
             else:
                 if row["is_active"] == 0:

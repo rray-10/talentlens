@@ -14,7 +14,7 @@ def _version(path) -> int:
         conn.close()
 
 
-def test_init_db_creates_v3_baseline(db_path):
+def test_init_db_creates_baseline_and_applies_migrations(db_path):
     init_db(db_path)
 
     conn = get_conn(db_path)
@@ -22,20 +22,20 @@ def test_init_db_creates_v3_baseline(db_path):
     conn.close()
 
     assert {"departments", "teams", "users", "jobs", "job_aliases", "sessions", "access_logs"} <= tables
-    assert _version(db_path) == 3
+    assert _version(db_path) == 4
 
 
 def test_init_db_is_idempotent(db_path):
     init_db(db_path)
     init_db(db_path)
-    assert _version(db_path) == 3
+    assert _version(db_path) == 4
 
 
 def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkeypatch):
     init_db(db_path)
     migrations = tmp_path / "migrations"
     migrations.mkdir()
-    (migrations / "0004_broken.sql").write_text(
+    (migrations / "0005_broken.sql").write_text(
         "ALTER TABLE users ADD COLUMN temp_col TEXT;\nCREATE TABLE ;", encoding="utf-8"
     )
     monkeypatch.setattr(db, "MIGRATIONS_DIR", migrations)
@@ -43,7 +43,7 @@ def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkey
     with pytest.raises(Exception):
         init_db(db_path)
 
-    assert _version(db_path) == 3
+    assert _version(db_path) == 4
     conn = get_conn(db_path)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
     conn.close()
@@ -185,7 +185,7 @@ def test_pending_resume_is_listed_in_pending_view_and_assignment_is_logged(base)
 def test_old_database_version_is_rejected_with_clear_message(db_path):
     init_db(db_path)
     conn = get_conn(db_path)
-    conn.execute("PRAGMA user_version = 4")  # 舊的 0004 結構，沒有 v3 的組別表
+    conn.execute("PRAGMA user_version = 9")  # 比程式知道的最新版本還新
     conn.commit()
     conn.close()
 

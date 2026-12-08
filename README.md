@@ -135,7 +135,7 @@ cd frontend && npm run build            # 型別檢查 + 打包
 
 ## 正式環境
 
-正式環境不使用 Vite 開發伺服器。建議由 Nginx 或同類反向代理在同一網域下提供前端靜態檔與 `/api`，並負責 HTTPS。部署前的檢查項目見 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 第 19 節。
+正式環境不使用 Vite 開發伺服器。建議由 Nginx 或同類反向代理在同一網域下提供前端靜態檔與 `/api`，並負責 HTTPS。部署步驟、uvicorn 與 Nginx 設定、上線前檢查清單見 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
 ## 協作規則
 

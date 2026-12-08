@@ -12,6 +12,20 @@ from backend.core.security import hash_token, new_session_token
 
 SESSION_COOKIE = "tl_session"
 IDLE_TIMEOUT = timedelta(minutes=30)
+# 已撤銷或已閒置超過此期間的 session 會被清除；保留一段時間，讓使用者仍能看到「閒置登出」等提示
+SESSION_RETENTION = timedelta(days=7)
+
+
+def purge_expired_sessions(conn: sqlite3.Connection) -> int:
+    """刪除已撤銷超過保留期間、或最後活動超過保留期間的 session，回傳刪除筆數。"""
+    cutoff = clock.fmt(clock.now() - SESSION_RETENTION)
+    cursor = conn.execute(
+        "DELETE FROM sessions WHERE (revoked_at IS NOT NULL AND revoked_at < ?) "
+        "OR (revoked_at IS NULL AND last_seen_at < ?)",
+        (cutoff, cutoff),
+    )
+    conn.commit()
+    return cursor.rowcount
 
 
 # 撤銷原因 → (錯誤碼, 訊息)。錯誤碼給前端決定提示文字，訊息是後備文字。
