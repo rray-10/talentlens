@@ -84,3 +84,42 @@ def test_clear_keeps_job_that_has_resumes(db_path):
     report = run.clear(db_path)
     assert any("Java 後端工程師" in label for label in report["skipped"])
     assert _counts(db_path)["jobs"] == 1
+
+
+def _resume_count(db_path):
+    conn = get_conn(db_path)
+    try:
+        return conn.execute("SELECT COUNT(*) FROM resumes").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_load_writes_resumes_once_and_clear_removes_them(db_path):
+    first = run.load(db_path, resumes=30)
+    assert any(label.startswith("履歷：") for label in first["created"])
+    assert _resume_count(db_path) == 30
+
+    second = run.load(db_path, resumes=30)
+    assert "履歷：種子履歷已存在" in second["existing"]
+    assert _resume_count(db_path) == 30
+
+    report = run.clear(db_path)
+    assert any("種子履歷" in label for label in report["removed"])
+    assert _resume_count(db_path) == 0
+    assert _counts(db_path)["jobs"] == 0
+
+
+def test_resume_seed_is_identical_on_every_run(db_path, tmp_path):
+    run.load(db_path, resumes=20)
+    conn = get_conn(db_path)
+    first = [tuple(r) for r in conn.execute(
+        "SELECT job_id, status, name, received_at FROM resumes ORDER BY id").fetchall()]
+    conn.close()
+
+    other = tmp_path / "other.db"
+    run.load(other, resumes=20)
+    conn = get_conn(other)
+    second = [tuple(r) for r in conn.execute(
+        "SELECT job_id, status, name, received_at FROM resumes ORDER BY id").fetchall()]
+    conn.close()
+    assert first == second

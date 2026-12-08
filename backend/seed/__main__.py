@@ -1,16 +1,21 @@
 # 用法：
 #   .venv/bin/python -m backend.seed load    寫入種子資料（可重複執行）
 #   .venv/bin/python -m backend.seed clear   移除種子的職缺與組別，並停用種子帳號
-import sys
+import argparse
 
 from backend.seed import run
 
 
 def main() -> None:
-    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    parser = argparse.ArgumentParser(prog="python -m backend.seed", description="種子資料：寫入或清除")
+    sub = parser.add_subparsers(dest="command", required=True)
+    load_parser = sub.add_parser("load", help="寫入種子資料（可重複執行）")
+    load_parser.add_argument("--resumes", type=int, default=80, help="種子履歷筆數，0 表示不寫入履歷（預設 80）")
+    sub.add_parser("clear", help="移除種子的履歷、職缺與組別，並停用種子帳號")
+    args = parser.parse_args()
     try:
-        if command == "load":
-            report = run.load()
+        if args.command == "load":
+            report = run.load(resumes=args.resumes)
             print(f"種子資料版本：{report['version']}")
             for label in report["created"]:
                 print(f"  新增 {label}")
@@ -20,7 +25,7 @@ def main() -> None:
                 print("\n新建立帳號的初始密碼（只顯示這一次）：")
                 for role, email, password in report["issued"]:
                     print(f"  {role:<10} {email:<28} {password}")
-        elif command == "clear":
+        else:
             report = run.clear()
             print(f"種子資料版本：{report['version']}")
             for label in report["removed"]:
@@ -29,9 +34,6 @@ def main() -> None:
                 print(f"  略過 {label}")
             for email in report["deactivated"]:
                 print(f"  停用 {email}")
-        else:
-            print("用法：python -m backend.seed load | clear")
-            raise SystemExit(2)
     except Exception as error:  # 業務錯誤（ApiError）與檔案錯誤都以訊息呈現
         print(f"失敗：{getattr(error, 'message', error)}")
         raise SystemExit(1)

@@ -6,11 +6,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from backend.core.errors import ApiError
+from backend import db
 from backend.db import DB_PATH, get_conn, init_db
 from backend.features.accounts import service as accounts
 from backend.features.jobs import service as jobs
 from backend.features.org import service as org
 from backend.seed.dataset import JOBS, PEOPLE, RECRUITER_EMAIL, SEED_VERSION, TEAMS
+from backend.seed.resumes import add_resumes
+
+# 種子履歷的信件 message_id 以 <dev- 開頭，用來辨識種子履歷（清除時只刪這些）
+SEED_MESSAGE_PATTERN = "<dev-%"
+SEED_ATTACHMENT_PREFIX = "emails/dev-attachments/"
 
 
 def _dept_id(conn, name: str) -> int:
@@ -37,7 +43,7 @@ def _team_id(conn, department_name: str, team_name: str) -> int:
     return row["id"]
 
 
-def load(path: Path = DB_PATH) -> Dict[str, Any]:
+def load(path: Path = DB_PATH, resumes: int = 80) -> Dict[str, Any]:
     init_db(path)
     conn = get_conn(path)
     report: Dict[str, Any] = {"version": SEED_VERSION, "created": [], "existing": [], "issued": []}
@@ -96,6 +102,22 @@ def load(path: Path = DB_PATH) -> Dict[str, Any]:
                 changes = {k: v for k, v in data.items() if k != "title"}
                 jobs.update_job(conn, None, row["id"], changes)
                 report["existing"].append(label)
+
+        if resumes > 0:
+            seeded = conn.execute(
+                "SELECT COUNT(*) FROM emails WHERE message_id LIKE ?", (SEED_MESSAGE_PATTERN,)
+            ).fetchone()[0]
+            if seeded:
+                report["existing"].append("履歷：種子履歷已存在")
+            else:
+                recruiter_id = _user_id(conn, RECRUITER_EMAIL)
+                job_context = []
+                for job in JOBS:
+                    job_id = conn.execute("SELECT id FROM jobs WHERE title = ?", (job["title"],)).fetchone()[0]
+                    job_context.append({"id": job_id, "manager_id": _user_id(conn, job["manager"])})
+                written = add_resumes(conn, resumes, jobs=job_context, recruiter_id=recruiter_id)
+                conn.commit()
+                report["created"].append(f"履歷：{written} 筆")
     finally:
         conn.close()
     return report
@@ -107,6 +129,31 @@ def clear(path: Path = DB_PATH) -> Dict[str, Any]:
     conn = get_conn(path)
     report: Dict[str, Any] = {"version": SEED_VERSION, "removed": [], "skipped": [], "deactivated": []}
     try:
+        # 先移除種子履歷（只移除 <dev- 開頭的信件所屬履歷），才能清除職缺
+        resume_ids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT DISTINCT resume_id FROM emails WHERE message_id LIKE ?", (SEED_MESSAGE_PATTERN,)
+            ).fetchall()
+        ]
+        attachment_paths = [
+            row[0]
+            for row in conn.execute(
+                "SELECT a.file_path FROM attachments a JOIN emails e ON e.id = a.email_id WHERE e.message_id LIKE ?",
+                (SEED_MESSAGE_PATTERN,),
+            ).fetchall()
+        ]
+        for resume_id in resume_ids:
+            conn.execute("DELETE FROM resumes WHERE id = ?", (resume_id,))
+        conn.commit()
+        for relative in attachment_paths:
+            if relative.startswith(SEED_ATTACHMENT_PREFIX):
+                target = db.ROOT / "data" / relative
+                if target.exists():
+                    target.unlink()
+        if resume_ids:
+            report["removed"].append(f"履歷：{len(resume_ids)} 筆（種子履歷）")
+
         for job in JOBS:
             row = conn.execute("SELECT id FROM jobs WHERE title = ?", (job["title"],)).fetchone()
             if row is None:
