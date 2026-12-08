@@ -93,6 +93,7 @@ export function getCssVariables(palette: Palette): Record<string, string> {
     '--tl-background': palette.background,
     '--tl-surface': palette.surface,
     '--tl-line': palette.line,
+    '--tl-tint': palette.tint,
     '--tl-brand-bg': BRAND_PANEL.background,
     '--tl-brand-text': BRAND_PANEL.text,
     '--tl-font': FONT_FAMILY,

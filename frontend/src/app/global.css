@@ -61,6 +61,64 @@ body {
   font-weight: 700;
 }
 
+/* 首頁 KPI 卡片（交付包樣式：左上圖示、右上箭頭、大數字、粗體標籤） */
+.tl-kpi {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 24px;
+  text-align: left;
+  font: inherit;
+  color: var(--tl-text);
+  background: var(--tl-surface);
+  border: 1px solid var(--tl-line);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(8 26 56 / 6%);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.tl-kpi:hover {
+  border-color: var(--tl-action);
+  background: var(--tl-tint);
+}
+
+.tl-kpi:focus-visible {
+  outline: 2px solid var(--tl-action);
+  outline-offset: 3px;
+}
+
+.tl-kpi-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 8px;
+  color: var(--tl-action);
+  background: var(--tl-tint);
+  border-radius: 8px;
+}
+
+.tl-kpi-link {
+  position: absolute;
+  top: 22px;
+  right: 20px;
+  color: var(--tl-muted);
+}
+
+.tl-kpi-value {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.tl-kpi-label {
+  color: var(--tl-muted);
+  font-weight: 600;
+}
+
 /* 登入頁 */
 .tl-login {
   display: grid;

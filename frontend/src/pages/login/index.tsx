@@ -1,6 +1,6 @@
 // P01 登入（前端 C）。第一階段：假資料登入，見 auth/authService.ts。
 import { useRef, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Space, Typography } from 'antd';
 import { ArrowRight } from 'lucide-react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { getHomeTarget } from '../../app/homePath';
@@ -8,7 +8,7 @@ import { canAccessPath } from '../../app/routeConfig';
 import { AuthError, normalizeEmail } from '../../auth/authService';
 import { AUTH_MODE } from '../../auth/authConfig';
 import { useAuthContext } from '../../auth/AuthProvider';
-import { MOCK_ACCOUNTS } from '../../auth/mockAccounts';
+import { MOCK_ACCOUNTS, MOCK_PASSWORD } from '../../auth/mockAccounts';
 import { parseSafeNext } from '../../auth/safeNext';
 import { ROLE_LABELS, type Role } from '../../auth/roles';
 import { Brand } from '../../components/Brand';
@@ -122,16 +122,27 @@ export function LoginPage() {
           </Form>
 
           {AUTH_MODE === 'mock' ? (
-            <Card size="small" title="開發用示範帳號（密碼任填）" style={{ marginTop: 24 }}>
-              {MOCK_ACCOUNTS.map((account) => (
-                <div key={account.email} style={{ marginBottom: 4 }}>
-                  <Typography.Text code>{account.email}</Typography.Text>
-                  <Typography.Text>
-                    {' '}
-                    {ROLE_LABELS[account.role]}（{account.name}）
-                  </Typography.Text>
-                </div>
-              ))}
+            <Card size="small" title="開發用示範帳號（點選即自動填入）" style={{ marginTop: 24 }}>
+              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                {MOCK_ACCOUNTS.map((account) => (
+                  <Button
+                    key={account.email}
+                    block
+                    style={{ height: 'auto', padding: '8px 12px', textAlign: 'left' }}
+                    onClick={() => {
+                      form.setFieldsValue({ email: account.email, password: MOCK_PASSWORD });
+                      setErrorMessage(null);
+                    }}
+                  >
+                    <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+                      <span style={{ fontWeight: 700 }}>{ROLE_LABELS[account.role]}</span>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {account.email}
+                      </Typography.Text>
+                    </span>
+                  </Button>
+                ))}
+              </Space>
             </Card>
           ) : null}
         </div>
