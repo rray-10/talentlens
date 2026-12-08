@@ -13,6 +13,8 @@ ACTIONS = frozenset(
         "archive", "restore", "permanent_delete", "assign_job",
         "account_create", "account_update", "account_disable",
         "password_reset", "unlock",
+        "job_create", "job_update", "job_open", "job_close",
+        "team_create", "team_update", "team_enable", "team_disable",
     }
 )
 

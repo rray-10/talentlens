@@ -3,6 +3,7 @@
 import sqlite3
 from typing import Any, Dict, Optional
 
+from backend.core.access_log import log_access
 from backend.core.errors import ApiError
 
 MAX_NAME = 50
@@ -67,16 +68,17 @@ def list_teams(conn: sqlite3.Connection) -> list:
     return [_public(_row(conn, r["id"])) for r in rows]
 
 
-def create_team(conn: sqlite3.Connection, name: Any, department_id: Any) -> Dict[str, Any]:
+def create_team(conn: sqlite3.Connection, actor_id: Optional[int], name: Any, department_id: Any) -> Dict[str, Any]:
     clean_name = _clean_name(name)
     dept = _active_department(conn, department_id)
     _ensure_name_free(conn, dept, clean_name, None)
     cursor = conn.execute("INSERT INTO teams (department_id, name) VALUES (?, ?)", (dept, clean_name))
+    log_access(conn, "team_create", user_id=actor_id, target_type="team", target_id=cursor.lastrowid)
     conn.commit()
     return _public(_row(conn, cursor.lastrowid))
 
 
-def update_team(conn: sqlite3.Connection, team_id: int, changes: Dict[str, Any]) -> Dict[str, Any]:
+def update_team(conn: sqlite3.Connection, actor_id: int, team_id: int, changes: Dict[str, Any]) -> Dict[str, Any]:
     current = _row(conn, team_id)
     name = _clean_name(changes["name"]) if "name" in changes else current["name"]
     dept = _active_department(conn, changes["department_id"]) if "department_id" in changes else current["department_id"]
@@ -84,13 +86,16 @@ def update_team(conn: sqlite3.Connection, team_id: int, changes: Dict[str, Any])
         raise ApiError(409, "TEAM_IN_USE", "此組別已有職缺或主管，不能更換部門")
     _ensure_name_free(conn, dept, name, team_id)
     conn.execute("UPDATE teams SET name = ?, department_id = ? WHERE id = ?", (name, dept, team_id))
+    log_access(conn, "team_update", user_id=actor_id, target_type="team", target_id=team_id)
     conn.commit()
     return _public(_row(conn, team_id))
 
 
-def set_active(conn: sqlite3.Connection, team_id: int, active: bool) -> Dict[str, Any]:
+def set_active(conn: sqlite3.Connection, actor_id: int, team_id: int, active: bool) -> Dict[str, Any]:
     _row(conn, team_id)
     # 停用後不能再指派給新職缺或主管；既有關聯保留
     conn.execute("UPDATE teams SET is_active = ? WHERE id = ?", (1 if active else 0, team_id))
+    log_access(conn, "team_enable" if active else "team_disable", user_id=actor_id,
+               target_type="team", target_id=team_id)
     conn.commit()
     return _public(_row(conn, team_id))
