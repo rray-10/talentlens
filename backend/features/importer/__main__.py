@@ -22,6 +22,8 @@ def main() -> None:
     for r in results:
         if r.outcome == "處理失敗":
             print("  失敗", r.message_id, r.error)
+        if r.outcome.startswith(("非應徵信", "追問")):
+            print(f"  📩 {r.outcome}：{r.note}")  # 訪談：不建候選人，但要跟 HR 說一聲
         for warning in r.warnings:
             print("  ⚠", f"履歷 #{r.resume_id}", warning)
 

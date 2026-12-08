@@ -23,7 +23,8 @@ SOURCE = "D 人才網"
 
 _TITLE = re.compile(r"職缺名稱[：:]\s*(?P<title>[^<]+)")
 _PROFILE = re.compile(r'<p><b style="font-size:18px">(?P<name>.*?)</b>(?P<rest>.*?)</p>', re.DOTALL)
-_SECTION = re.compile(r"<h4>(?P<title>.*?)</h4>\s*<p>(?P<body>.*?)</p>", re.DOTALL)
+# 區塊內容到下一個 <h4> 或頁尾灰字為止（工作經驗可能分成好幾個 <p>）
+_SECTION = re.compile(r"<h4>(?P<title>.*?)</h4>(?P<body>.*?)(?=<h4>|<p style=|</body>|$)", re.DOTALL)
 _LABELED = re.compile(r"^(?P<key>[^:：]{1,10})\s*[:：]\s*(?P<value>.*)$")
 _EXP_ITEM = re.compile(r"<b>(?P<head>.*?)</b>(?:<br>)?(?P<desc>.*?)(?=<b>|$)", re.DOTALL)
 _EXP_HEADER = re.compile(r"^(?:(?P<country>[^－]+)－)?(?P<company>.+?)\s*[：:]\s*(?P<title>.+?)\s*[(（](?P<period>[^)）]*)[)）]\s*$")
@@ -76,7 +77,8 @@ def extract_raw(body_html: str) -> RawRecord:
                 raw.experiences.append({"標題": html_to_text(item["head"]), "內容": html_to_text(item["desc"])})
             continue
         section: dict[str, str] = raw.sections.setdefault(name, {})
-        for index, line in enumerate(x.strip() for x in html_to_text(match["body"]).splitlines()):
+        body = re.sub(r"</p>\s*<p>", "<br>", match["body"])
+        for index, line in enumerate(x.strip() for x in html_to_text(body).splitlines()):
             if not line:
                 continue
             labeled = _LABELED.match(line)

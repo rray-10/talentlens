@@ -12,12 +12,15 @@ import hashlib
 import re
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from backend import db
 from backend.features.jobs.normalize import normalize_title
 
+from .classify import classify, sender_address
 from .eml import RawEmail, read_eml
+from .forward import unwrap
 from .models import ParsedResume
 from .parsers import bank_a, bank_b, part_c, talent_d
 
@@ -34,6 +37,7 @@ class ImportResult:
     duplicate_of: int | None = None
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
+    note: str | None = None  # 給 HR 看的說明，例如非應徵信的主旨、轉寄人
 
 
 def _now(conn: sqlite3.Connection) -> str:
@@ -189,15 +193,31 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
     done = conn.execute(
         "SELECT kind, resume_id, retry_count FROM processed_messages WHERE message_id = ?", (message_id,)
     ).fetchone()
-    if done and (done["kind"] != "處理失敗" or done["retry_count"] >= MAX_RETRY):
+    # 處理失敗可重試；追問信當時找不到原履歷的，也再找一次
+    retry_failed = done and done["kind"] == "處理失敗" and done["retry_count"] < MAX_RETRY
+    retry_followup = done and done["kind"] == "追問" and done["resume_id"] is None
+    if done and not (retry_failed or retry_followup):
         return ImportResult(message_id, "已處理過", resume_id=done["resume_id"])
 
-    parsed = _parse(mail)
+    kind = classify(mail)
+    if kind == "非應徵信":
+        with conn:
+            _save_raw(raw, mail.received_at.strftime("%Y%m"))
+            _record(conn, message_id, "非應徵信", None, imported_by)
+        return ImportResult(message_id, "非應徵信", note=mail.subject)
+    if kind == "追問":
+        return _import_followup(conn, raw, mail, message_id, imported_by)
+
+    forwarded = unwrap(mail)
+    target = forwarded.original if forwarded else mail  # 轉寄信：用原信的平台、主旨、投遞時間
+    parsed = _parse(target)
     if parsed is None:
         # 還沒有對應的解析器：不記錄，之後加上解析器重跑即可處理
         return ImportResult(message_id, "不支援的格式")
     resume, sections, sensitive = parsed
-    received_at = mail.received_at.strftime("%Y-%m-%d %H:%M:%S")
+    if forwarded and not resume.referrer:
+        resume.referrer = forwarded.forwarded_by  # schema：同事轉寄時記轉寄人
+    received_at = target.received_at.strftime("%Y-%m-%d %H:%M:%S")
     try:
         with conn:  # 一封信一個交易：任何一步失敗就全部不寫
             raw_path = _save_raw(raw, mail.received_at.strftime("%Y%m"))
@@ -208,7 +228,7 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
                 "INSERT INTO emails (resume_id, kind, message_id, subject, sender, body_text, body_html,"
                 " raw_path, received_at, imported_by) VALUES (?, '應徵', ?, ?, ?, ?, ?, ?, ?, ?)",
                 (resume_id, message_id, mail.subject, mail.sender, mail.body_text, mail.body_html,
-                 raw_path, received_at, imported_by),
+                 raw_path, mail.received_at.strftime("%Y-%m-%d %H:%M:%S"), imported_by),
             )
             _insert_raw_fields(conn, int(cursor.lastrowid or 0), sections, sensitive)
             _record(conn, message_id, "應徵", resume_id, imported_by)
@@ -219,11 +239,41 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
     return ImportResult(
         message_id, "重複投遞" if duplicate_of else "新增", resume_id=resume_id, job_id=job_id,
         duplicate_of=duplicate_of, warnings=resume.warnings,
+        note=f"同事轉寄：{forwarded.forwarded_by}" if forwarded else None,
     )
 
 
+def _import_followup(conn: sqlite3.Connection, raw: bytes, mail: RawEmail, message_id: str,
+                     imported_by: int | None) -> ImportResult:
+    """追問信：依寄件人 Email 找他最近一筆履歷，掛在底下（觸發器會把履歷改回未讀）。
+    找不到時只記錄，等原應徵信匯入後重跑會再找一次。"""
+    address = sender_address(mail.sender)
+    row = conn.execute(
+        "SELECT id FROM resumes WHERE email = ? ORDER BY received_at DESC LIMIT 1", (address,)
+    ).fetchone() if address else None
+    with conn:
+        raw_path = _save_raw(raw, mail.received_at.strftime("%Y%m"))
+        if row is None:
+            _record(conn, message_id, "追問", None, imported_by, "找不到原應徵信")
+            return ImportResult(message_id, "追問（找不到原應徵信）", note=mail.subject)
+        conn.execute(
+            "INSERT INTO emails (resume_id, kind, message_id, subject, sender, body_text, body_html,"
+            " raw_path, received_at, imported_by) VALUES (?, '追問', ?, ?, ?, ?, ?, ?, ?, ?)",
+            (row["id"], message_id, mail.subject, mail.sender, mail.body_text, mail.body_html, raw_path,
+             mail.received_at.strftime("%Y-%m-%d %H:%M:%S"), imported_by),
+        )
+        _record(conn, message_id, "追問", row["id"], imported_by)
+    return ImportResult(message_id, "追問", resume_id=row["id"], note=mail.subject)
+
+
+def _effective_time(raw: bytes) -> datetime:
+    mail = read_eml(raw)
+    forwarded = unwrap(mail)
+    return forwarded.original.received_at if forwarded else mail.received_at
+
+
 def import_folder(conn: sqlite3.Connection, folder: Path, imported_by: int | None = None) -> list[ImportResult]:
-    """依收信時間由早到晚匯入，重複投遞時「最早的那次」才會是主要那筆（不是依檔名）。"""
+    """依投遞時間由早到晚匯入（轉寄信用原始投遞時間），重複投遞時「最早的那次」才會是主要那筆。"""
     raws = [path.read_bytes() for path in folder.glob("*.eml")]
-    raws.sort(key=lambda raw: read_eml(raw).received_at)
+    raws.sort(key=_effective_time)
     return [import_eml(conn, raw, imported_by) for raw in raws]

@@ -54,13 +54,17 @@ def parse_salary(raw: str | None) -> tuple[bool | None, int | None]:
 
 
 def parse_education(raw: str | None) -> dict:
-    """「國立臺北教育大學 語文與創作學系 學士（2024 畢）」→ 學校、科系、學位、畢業年。"""
+    """「國立臺北教育大學 語文與創作學系 學士（2024 畢）」→ 學校、科系、學位、畢業年。
+    也接受 D 人才網的「國立臺灣科技大學 資訊工程系｜大學｜2021年 畢業」。"""
     result: dict = {"school": None, "major": None, "degree": None, "graduation_year": None}
     if not raw:
         return result
-    year = re.search(r"(\d{4})\s*畢", raw)
+    year = re.search(r"(\d{4})\s*年?\s*畢", raw)
     if year:
         result["graduation_year"] = int(year.group(1))
+    if "｜" in raw or "|" in raw:
+        parts = [p.strip() for p in re.split(r"[｜|]", raw)]
+        raw = f"{parts[0]} {parts[1]}" if len(parts) > 1 and not re.search(r"\d{4}", parts[1]) else parts[0]
     text = re.sub(r"[（(][^）)]*[）)]", "", raw).strip()
     parts = text.split()
     if parts:

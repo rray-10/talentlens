@@ -158,6 +158,17 @@ def test_talent_d_fields() -> None:
     assert any("人工確認" in w for w in r.warnings)
 
 
+def test_talent_d_multiple_experiences_and_pipe_education() -> None:
+    html = D_HTML.replace(
+        "<p><b>Taiwan－乙實業 管理部 ：行政專員 (2023年)</b><br>文件收發、報表整理。</p>",
+        "<p><b>Taiwan－乙實業 ：行政專員 (2021年)</b><br>文件收發。</p>"
+        "<p><b>Taiwan－丙科技 ：行政助理 (2023年)</b><br>報表整理。</p>",
+    ).replace("測試大學 企業管理學系 學士（2022 畢）", "測試大學 企業管理學系｜大學｜2020年 畢業")
+    r = talent_d.to_resume(talent_d.extract_raw(html), RECEIVED)
+    assert [(e.company, e.title) for e in r.experiences] == [("乙實業", "行政專員"), ("丙科技", "行政助理")]
+    assert (r.school, r.major, r.degree, r.graduation_year) == ("測試大學", "企業管理學系", "大學", 2020)
+
+
 def test_talent_d_drops_nationality_and_birth() -> None:
     raw = talent_d.extract_raw(D_HTML)
     dumped = repr(talent_d.to_resume(raw, RECEIVED))
