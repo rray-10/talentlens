@@ -14,6 +14,7 @@ from backend import db
 from backend.core.access_log import log_access
 
 from . import detail, repo
+from . import permanent
 from .archive import ARCHIVE_REASONS, archive_resume, restore_resume
 from .current_user import CurrentUser, get_current_user
 from .status import StatusChangeError, change_status, manual_next_statuses
@@ -151,6 +152,30 @@ def list_resumes(
     }
 
 
+@router.get("/archived")
+def list_archived(
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    query: Annotated[ListQuery, Depends(list_query)],
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> dict[str, object]:
+    """P05 已封存履歷列表。資料範圍與 P03 相同；用人主管 403。status 為封存前的狀態。
+
+    注意：此路由要寫在 /{resume_id} 之前，否則會被當成履歷 id。
+    """
+    if user.role not in ("admin", "recruiter"):
+        raise _forbidden()
+    with closing(db.get_conn()) as conn:
+        result = repo.list_resumes(
+            conn, user, query.filters, sort=query.sort, order=query.order, page=page, archived=True
+        )
+    return {
+        "items": result.items,
+        "total": result.total,
+        "page": result.page,
+        "page_size": result.page_size,
+    }
+
+
 class StatusChangeBody(BaseModel):
     status: str
 
@@ -265,6 +290,30 @@ def restore(
         log_access(conn, "restore", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
         conn.commit()
     return {"id": resume_id, "archived": False}
+
+
+@router.post("/{resume_id}/permanent-delete")
+def permanent_delete(
+    resume_id: int,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """永久刪除（P05，僅系統管理員）。須先封存；刪除資料列與 .eml、附件檔案，並寫入存取紀錄。"""
+    if user.role != "admin":
+        raise _forbidden()
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            paths = permanent.delete_resume(conn, resume_id, operator_id=user.id)
+        except StatusChangeError as err:
+            conn.rollback()
+            raise _state_error(err) from None
+        log_access(
+            conn, "permanent_delete", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request)
+        )
+        conn.commit()
+    files_failed = permanent.remove_files(paths)
+    return {"id": resume_id, "deleted": True, "files_failed": files_failed}
 
 
 @router.post("/batch-archive")
