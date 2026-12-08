@@ -1,5 +1,5 @@
 // 履歷 API 的請求函式與型別（P03 履歷列表、P04 履歷詳情）
-import type { ResumeStatus, SourceChannel } from '../lib/constants';
+import type { ArchiveReason, ResumeStatus, SourceChannel } from '../lib/constants';
 import { apiRequest } from './client';
 
 /** 列表一列。解析不到的欄位為 null（畫面顯示「未解析」） */
@@ -106,6 +106,24 @@ export function batchChangeResumeStatus(
   return apiRequest<BatchStatusResponse>('/resumes/batch-status', {
     method: 'POST',
     body: { ids, status },
+  });
+}
+
+/** 封存（P04）。原因必填；已封存 409、無權限 403，皆拋出 ApiError */
+export function archiveResume(id: number, reason: ArchiveReason): Promise<{ id: number; archived: boolean }> {
+  return apiRequest(`/resumes/${id}/archive`, { method: 'POST', body: { reason } });
+}
+
+/** 還原（P04、P05）。狀態回到封存前；未封存 409 */
+export function restoreResume(id: number): Promise<{ id: number; archived: boolean }> {
+  return apiRequest(`/resumes/${id}/restore`, { method: 'POST' });
+}
+
+/** 批次封存（P03）。部分失敗不拋錯，失敗的筆數與原因在 failed */
+export function batchArchiveResumes(ids: number[], reason: ArchiveReason): Promise<BatchStatusResponse> {
+  return apiRequest<BatchStatusResponse>('/resumes/batch-archive', {
+    method: 'POST',
+    body: { ids, reason },
   });
 }
 

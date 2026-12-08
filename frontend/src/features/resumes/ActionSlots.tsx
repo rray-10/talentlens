@@ -8,7 +8,12 @@
 //   ForwardButton       P04 動作列「轉寄」           → 阿圭（US-10，轉寄與轉寄確認彈窗）
 //   ArchiveButton       P04 動作列「封存」           → 欣芮（US-12）
 //   RestoreButton       P04 已封存時的「還原」        → 欣芮（US-13）
-import { Button, Tooltip } from 'antd';
+import { useState } from 'react';
+import { Button, Modal, Tooltip, message } from 'antd';
+import { ApiError } from '../../api/client';
+import { archiveResume, batchArchiveResumes, restoreResume } from '../../api/resumes';
+import { ReasonModal } from '../../components/ReasonModal';
+import { ARCHIVE_REASONS, type ArchiveReason } from '../../lib/constants';
 
 function Placeholder({
   label,
@@ -28,6 +33,17 @@ function Placeholder({
   );
 }
 
+const ARCHIVE_REASON_OPTIONS = ARCHIVE_REASONS.map((reason) => ({ value: reason, label: reason }));
+
+function isArchiveReason(value: string): value is ArchiveReason {
+  return (ARCHIVE_REASONS as readonly string[]).includes(value);
+}
+
+/** 後端回傳的 ApiError 直接顯示其訊息；其他錯誤（網路等）用後備文字 */
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof ApiError ? error.message : fallback;
+}
+
 export interface ImportEmailsButtonProps {
   /** 匯入完成（按「完成」關閉彈窗）後呼叫，P03 會重新查詢列表 */
   onDone: () => void;
@@ -44,8 +60,53 @@ export interface BatchArchiveButtonProps {
   onDone: (archivedCount: number) => void;
 }
 
-export function BatchArchiveButton(_props: BatchArchiveButtonProps) {
-  return <Placeholder label="批次封存" owner="欣芮" />;
+export function BatchArchiveButton({ resumeIds, onDone }: BatchArchiveButtonProps) {
+  const [open, setOpen] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | undefined>(undefined);
+
+  const close = () => {
+    setOpen(false);
+    setErrorMessage(undefined);
+  };
+
+  const submit = async (reason: string) => {
+    if (!isArchiveReason(reason)) {
+      return;
+    }
+    setErrorMessage(undefined);
+    try {
+      const result = await batchArchiveResumes(resumeIds, reason);
+      const archivedCount = result.succeeded.length;
+      if (archivedCount === 0 && result.failed.length > 0) {
+        // 全部失敗：留在彈窗，讓使用者知道原因
+        setErrorMessage(`沒有任何履歷封存成功：${result.failed[0].message}`);
+        return;
+      }
+      close();
+      if (result.failed.length > 0) {
+        message.warning(`已封存 ${archivedCount} 筆，${result.failed.length} 筆未封存`);
+      } else {
+        message.success(`已封存 ${archivedCount} 筆`);
+      }
+      onDone(archivedCount);
+    } catch (error) {
+      setErrorMessage(errorText(error, '批次封存失敗，請稍後再試'));
+    }
+  };
+
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>批次封存</Button>
+      <ReasonModal
+        open={open}
+        title={`封存 ${resumeIds.length} 筆履歷`}
+        options={ARCHIVE_REASON_OPTIONS}
+        onSubmit={(reason) => void submit(reason)}
+        onCancel={close}
+        errorMessage={errorMessage}
+      />
+    </>
+  );
 }
 
 export interface ForwardButtonProps {
@@ -64,8 +125,43 @@ export interface ArchiveButtonProps {
   onDone: () => void;
 }
 
-export function ArchiveButton(_props: ArchiveButtonProps) {
-  return <Placeholder label="封存" owner="欣芮" />;
+export function ArchiveButton({ resumeId, onDone }: ArchiveButtonProps) {
+  const [open, setOpen] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | undefined>(undefined);
+
+  const close = () => {
+    setOpen(false);
+    setErrorMessage(undefined);
+  };
+
+  const submit = async (reason: string) => {
+    if (!isArchiveReason(reason)) {
+      return;
+    }
+    setErrorMessage(undefined);
+    try {
+      await archiveResume(resumeId, reason);
+      close();
+      message.success('已封存');
+      onDone();
+    } catch (error) {
+      setErrorMessage(errorText(error, '封存失敗，請稍後再試'));
+    }
+  };
+
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>封存</Button>
+      <ReasonModal
+        open={open}
+        title="封存履歷"
+        options={ARCHIVE_REASON_OPTIONS}
+        onSubmit={(reason) => void submit(reason)}
+        onCancel={close}
+        errorMessage={errorMessage}
+      />
+    </>
+  );
 }
 
 export interface RestoreButtonProps {
@@ -74,6 +170,24 @@ export interface RestoreButtonProps {
   onDone: () => void;
 }
 
-export function RestoreButton(_props: RestoreButtonProps) {
-  return <Placeholder label="還原" owner="欣芮" />;
+export function RestoreButton({ resumeId, onDone }: RestoreButtonProps) {
+  const confirmRestore = () => {
+    Modal.confirm({
+      title: '還原這份履歷？',
+      content: '還原後會回到履歷列表，狀態維持封存前的狀態。',
+      okText: '還原',
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await restoreResume(resumeId);
+          message.success('已還原');
+          onDone();
+        } catch (error) {
+          message.error(errorText(error, '還原失敗，請稍後再試'));
+        }
+      },
+    });
+  };
+
+  return <Button onClick={confirmRestore}>還原</Button>;
 }
