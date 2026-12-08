@@ -1,6 +1,6 @@
 // 登入模式設定
-// 'mock'：使用 mockAccounts.ts 的示範帳號（第一階段，假資料）。
-// 'api'：之後接後端時改為 'api'，authService 會改用真正的登入服務；頁面與路由不需修改。
-export const AUTH_MODE = 'mock' as const;
+// 'mock'：使用 mockAccounts.ts 的示範帳號（假資料，僅供無後端時展示）。
+// 'api'：呼叫後端 /api/auth/*（正式模式）。頁面與路由不需修改。
+export type AuthMode = 'mock' | 'api';
 
-export type AuthMode = typeof AUTH_MODE;
+export const AUTH_MODE: AuthMode = 'api';

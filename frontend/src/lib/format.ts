@@ -53,6 +53,17 @@ export function formatDateTime(value: DateInput | null | undefined): string {
   return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}`;
 }
 
+/**
+ * 後端回傳的台北時間字串（'YYYY-MM-DD HH:MM:SS'，無時區）轉為顯示格式。
+ * 不能直接 new Date(字串)，否則會被當成瀏覽器本地時間，換時區就錯。
+ */
+export function formatTaipeiText(value: string | null | undefined): string {
+  if (value === null || value === undefined || value === '') {
+    return EMPTY_TEXT;
+  }
+  return formatDateTime(new Date(`${value.replace(' ', 'T')}+08:00`));
+}
+
 /** 台北時間，格式 YYYY/MM/DD；值為空時回傳 EMPTY_TEXT */
 export function formatDate(value: DateInput | null | undefined): string {
   const date = toValidDate(value);

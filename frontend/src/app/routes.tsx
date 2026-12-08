@@ -5,7 +5,9 @@ import { RequireAuth } from '../auth/RequireAuth';
 import { RequireRole } from '../auth/RequireRole';
 import { useCurrentUser } from '../auth/useCurrentUser';
 import { AppLayout } from '../layout/AppLayout';
+import { AdminAccountsPage } from '../pages/admin/accounts';
 import { AdminJobsPage } from '../pages/admin/jobs';
+import { AdminTeamsPage } from '../pages/admin/teams';
 import { ArchivedPage } from '../pages/archived';
 import { DashboardPage } from '../pages/dashboard';
 import { ForbiddenPage } from '../pages/forbidden';
@@ -62,13 +64,21 @@ export const router = createBrowserRouter([
         element: guarded('archived', <ArchivedPage />),
       },
       {
-        // 別名：/admin 導向權限管理（不是獨立路由，不登記在 routeConfig）
+        // 別名：/admin 導向權限管理的預設分頁（不是獨立路由，不登記在 routeConfig）
         path: '/admin',
-        element: <Navigate to={getRoute('adminJobs').path} replace />,
+        element: <Navigate to={getRoute('adminAccounts').path} replace />,
+      },
+      {
+        path: getRoute('adminAccounts').path,
+        element: guarded('adminAccounts', <AdminAccountsPage />),
       },
       {
         path: getRoute('adminJobs').path,
         element: guarded('adminJobs', <AdminJobsPage />),
+      },
+      {
+        path: getRoute('adminTeams').path,
+        element: guarded('adminTeams', <AdminTeamsPage />),
       },
       {
         // 直接開啟的無權限頁

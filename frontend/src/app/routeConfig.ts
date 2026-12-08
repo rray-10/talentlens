@@ -10,7 +10,9 @@ export type RouteKey =
   | 'resumes'
   | 'resumeDetail'
   | 'archived'
+  | 'adminAccounts'
   | 'adminJobs'
+  | 'adminTeams'
   | 'forbidden'
   | 'notFound';
 
@@ -51,11 +53,22 @@ export const ROUTE_CONFIG: readonly RouteEntry[] = [
     roles: ['admin', 'recruiter'],
     menu: { label: '已封存履歷', icon: Archive, activePrefix: '/archived' },
   },
+  // 權限管理有兩個分頁（帳號、職缺與負責人）；選單預設進「帳號」
+  {
+    key: 'adminAccounts',
+    path: '/admin/accounts',
+    roles: ['admin'],
+    menu: { label: '權限管理', icon: ShieldCheck, activePrefix: '/admin' },
+  },
   {
     key: 'adminJobs',
     path: '/admin/jobs',
     roles: ['admin'],
-    menu: { label: '權限管理', icon: ShieldCheck, activePrefix: '/admin' },
+  },
+  {
+    key: 'adminTeams',
+    path: '/admin/teams',
+    roles: ['admin'],
   },
   { key: 'forbidden', path: '/403' },
   { key: 'notFound', path: '*' },
