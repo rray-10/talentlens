@@ -26,6 +26,10 @@ export interface ResumeListItem {
   /** 重複投遞時為前一筆履歷 id */
   duplicate_of: number | null;
   is_read: boolean;
+  /** 只有 P05 已封存列表才有（ISO 8601）；P03 不回傳 */
+  archived_at?: string | null;
+  /** 只有 P05 已封存列表才有；P03 不回傳 */
+  archive_reason?: string | null;
 }
 
 export interface ResumeListResponse {
@@ -140,6 +144,17 @@ export function fetchJobOptions(): Promise<{ items: JobOption[] }> {
 export function fetchResumeList(params: ResumeListParams): Promise<ResumeListResponse> {
   const query = toSearchParams(params).toString();
   return apiRequest<ResumeListResponse>(`/resumes${query === '' ? '' : `?${query}`}`);
+}
+
+/** P05 已封存列表；條件與 P03 相同。用人主管 403 */
+export function fetchArchivedResumeList(params: ResumeListParams): Promise<ResumeListResponse> {
+  const query = toSearchParams(params).toString();
+  return apiRequest(`/resumes/archived${query === '' ? '' : `?${query}`}`);
+}
+
+/** 永久刪除（P05，僅系統管理員）。未封存 409；成功後 files_failed 為檔案刪除失敗筆數 */
+export function permanentDeleteResume(id: number): Promise<{ id: number; deleted: boolean; files_failed: number }> {
+  return apiRequest(`/resumes/${id}/permanent-delete`, { method: 'POST' });
 }
 
 // ---------- P04 履歷詳情 ----------
