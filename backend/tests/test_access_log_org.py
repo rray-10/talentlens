@@ -84,4 +84,4 @@ def test_migration_keeps_existing_log_rows(db_path, tmp_path, monkeypatch):
     version = c.execute("PRAGMA user_version").fetchone()[0]
     c.close()
     assert [tuple(r) for r in rows] == [("2026-12-01 09:00:00", "assign_job", "resume", 7)]
-    assert version == 4
+    assert version == 5

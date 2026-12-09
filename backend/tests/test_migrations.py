@@ -21,21 +21,21 @@ def test_init_db_creates_baseline_and_applies_migrations(db_path):
     tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     conn.close()
 
-    assert {"departments", "teams", "users", "jobs", "job_aliases", "sessions", "access_logs"} <= tables
-    assert _version(db_path) == 4
+    assert {"departments", "teams", "users", "jobs", "job_aliases", "sessions", "access_logs", "email_raw_fields"} <= tables
+    assert _version(db_path) == 5
 
 
 def test_init_db_is_idempotent(db_path):
     init_db(db_path)
     init_db(db_path)
-    assert _version(db_path) == 4
+    assert _version(db_path) == 5
 
 
 def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkeypatch):
     init_db(db_path)
     migrations = tmp_path / "migrations"
     migrations.mkdir()
-    (migrations / "0005_broken.sql").write_text(
+    (migrations / "0006_broken.sql").write_text(
         "ALTER TABLE users ADD COLUMN temp_col TEXT;\nCREATE TABLE ;", encoding="utf-8"
     )
     monkeypatch.setattr(db, "MIGRATIONS_DIR", migrations)
@@ -43,11 +43,50 @@ def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkey
     with pytest.raises(Exception):
         init_db(db_path)
 
-    assert _version(db_path) == 4
+    assert _version(db_path) == 5
     conn = get_conn(db_path)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
     conn.close()
     assert "temp_col" not in columns
+
+
+def test_migration_0005_keeps_existing_email_and_cascades_raw_fields(db_path, tmp_path, monkeypatch):
+    migrations = db.MIGRATIONS_DIR
+    old_migrations = tmp_path / "old-migrations"
+    old_migrations.mkdir()
+    migration_0004 = "0004_access_log_org_actions.sql"
+    (old_migrations / migration_0004).write_bytes((migrations / migration_0004).read_bytes())
+    monkeypatch.setattr(db, "MIGRATIONS_DIR", old_migrations)
+    init_db(db_path)
+    assert _version(db_path) == 4
+    received_at = "2026-12-09 10:00:00"
+    conn = get_conn(db_path)
+    try:
+        resume_id = conn.execute("INSERT INTO resumes (received_at) VALUES (?)", (received_at,)).lastrowid
+        email_id = conn.execute(
+            "INSERT INTO emails (resume_id, sender, received_at) VALUES (?, ?, ?)",
+            (resume_id, "candidate@example.com", received_at),
+        ).lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+
+    monkeypatch.setattr(db, "MIGRATIONS_DIR", migrations)
+    init_db(db_path)
+    assert _version(db_path) == 5
+    conn = get_conn(db_path)
+    try:
+        assert conn.execute("SELECT sender FROM emails WHERE id = ?", (email_id,)).fetchone()[0] == "candidate@example.com"
+        insert = "INSERT INTO email_raw_fields (email_id, section, field, value, is_sensitive) VALUES (?, ?, ?, ?, ?)"
+        conn.execute(insert, (email_id, "基本資料", "國籍", "測試值", 1))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(insert, (email_id, "基本資料", "國籍", "重複值", 1))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(insert, (email_id, "基本資料", "姓名", "測試值", 2))
+        conn.execute("DELETE FROM resumes WHERE id = ?", (resume_id,))
+        assert conn.execute("SELECT COUNT(*) FROM email_raw_fields").fetchone()[0] == 0
+    finally:
+        conn.close()
 
 
 def test_access_log_retention_allows_only_expired_rows_to_be_deleted(db_path):
