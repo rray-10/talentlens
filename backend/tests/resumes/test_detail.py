@@ -403,3 +403,26 @@ def test_manager_cannot_write_even_own_resume(client: TestClient, add_resume: Re
     ]
     assert [res.status_code for res in writes] == [403, 403, 403]
     assert get(client, rid).json()["resume"]["status"] == "已轉寄主管"
+
+
+# ---------- 敏感個資（CLAUDE.md 規則 5） ----------
+
+SENSITIVE_KEYS = (
+    "nationality", "gender", "sex", "age", "birth_date", "birthday",
+    "height", "weight", "marital_status", "military_service",
+)
+
+
+@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A, MANAGER_A])
+def test_detail_never_returns_sensitive_fields(
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, forward, user: int
+) -> None:
+    rid = add_resume()
+    conn.execute("UPDATE resumes SET nationality = ? WHERE id = ?", ("中華民國", rid))
+    conn.commit()
+    forward(rid, MANAGER_A)
+    res = get(client, rid, user)
+    assert res.status_code == 200
+    resume = res.json()["resume"]
+    assert [k for k in SENSITIVE_KEYS if k in resume] == []
+    assert "中華民國" not in res.text
