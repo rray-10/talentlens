@@ -181,7 +181,6 @@ export interface ResumeDetailFields {
   email: string | null;
   phone: string | null;
   residence: string | null;
-  nationality: string | null;
   employment_status: string | null;
   work_type: string | null;
   expected_salary: string | null;
