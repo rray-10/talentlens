@@ -22,20 +22,20 @@ def test_init_db_creates_baseline_and_applies_migrations(db_path):
     conn.close()
 
     assert {"departments", "teams", "users", "jobs", "job_aliases", "sessions", "access_logs", "email_raw_fields"} <= tables
-    assert _version(db_path) == 5
+    assert _version(db_path) == 6
 
 
 def test_init_db_is_idempotent(db_path):
     init_db(db_path)
     init_db(db_path)
-    assert _version(db_path) == 5
+    assert _version(db_path) == 6
 
 
 def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkeypatch):
     init_db(db_path)
     migrations = tmp_path / "migrations"
     migrations.mkdir()
-    (migrations / "0006_broken.sql").write_text(
+    (migrations / "0007_broken.sql").write_text(
         "ALTER TABLE users ADD COLUMN temp_col TEXT;\nCREATE TABLE ;", encoding="utf-8"
     )
     monkeypatch.setattr(db, "MIGRATIONS_DIR", migrations)
@@ -43,7 +43,7 @@ def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkey
     with pytest.raises(Exception):
         init_db(db_path)
 
-    assert _version(db_path) == 5
+    assert _version(db_path) == 6
     conn = get_conn(db_path)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
     conn.close()
@@ -73,7 +73,7 @@ def test_migration_0005_keeps_existing_email_and_cascades_raw_fields(db_path, tm
 
     monkeypatch.setattr(db, "MIGRATIONS_DIR", migrations)
     init_db(db_path)
-    assert _version(db_path) == 5
+    assert _version(db_path) == 6
     conn = get_conn(db_path)
     try:
         assert conn.execute("SELECT sender FROM emails WHERE id = ?", (email_id,)).fetchone()[0] == "candidate@example.com"
