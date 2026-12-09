@@ -32,6 +32,7 @@ BOOL_FIELDS = ("parse_failed", "needs_manual_fill")
 def html_to_text(body_html: str) -> str:
     """把 HTML 信件轉成純文字顯示：去掉 script／style 與所有標籤，不保留任何連結或外部資源。"""
     text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", body_html)
+    text = re.sub(r"(?i)</t[dh]>\s*(?=<t[dh]\b)", "　", text)
     text = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr|h[1-6])>", "\n", text)
     text = re.sub(r"<[^>]+>", "", text)
     text = html.unescape(text)
@@ -39,11 +40,12 @@ def html_to_text(body_html: str) -> str:
 
 
 def _email_body(row: sqlite3.Row) -> str:
-    if row["body_text"]:
-        return str(row["body_text"])
-    if row["body_html"]:
+    body_text = row["body_text"] or ""
+    normalized = re.sub(r"\s+", "", body_text).rstrip("。.")
+    html_notice = normalized == "請使用支援HTML的郵件軟體檢視本信件"
+    if row["body_html"] and (not normalized or html_notice):
         return html_to_text(str(row["body_html"]))
-    return ""
+    return body_text
 
 
 def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> dict[str, object]:

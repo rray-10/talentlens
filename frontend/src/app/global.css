@@ -244,8 +244,13 @@ body {
   }
 }
 
-/* 標題列左側的漢堡按鈕：展開或收合側邊選單 */
+/* 側欄頂部的漢堡按鈕：展開或收合側邊選單。與選單項目同寬同左緣（itemMarginInline 14px） */
 .tl-menu-toggle.ant-btn {
-  margin-right: 12px;
+  width: 44px;
+  height: 44px;
+  margin: 0 14px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: var(--tl-muted);
 }

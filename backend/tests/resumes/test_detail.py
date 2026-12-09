@@ -172,20 +172,25 @@ def test_status_history_newest_first_with_operator(
 # ---------- 信件 ----------
 
 
+@pytest.mark.parametrize("plain_body", [None, "請使用支援 HTML 的郵件軟體檢視本信件。\n"])
 def test_emails_original_first_and_html_is_text(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, plain_body: str | None
 ) -> None:
     rid = add_resume()
-    add_email(conn, rid, kind="追問", subject="Re: 想詢問進度", received_at="2026-12-04 09:00:00", body_text="請問進度？")
+    add_email(
+        conn, rid, kind="追問", subject="Re: 想詢問進度", received_at="2026-12-04 09:00:00",
+        body_text="請問進度？", body_html="<p>HTML 版本</p>",
+    )
     add_email(
         conn,
         rid,
-        body_text=None,
+        body_text=plain_body,
         body_html="<p>您好</p><script>alert(1)</script><img src='http://evil/x.png'><a href='http://x'>連結</a>",
     )
     emails = get(client, rid).json()["emails"]
     assert [e["kind"] for e in emails] == ["應徵", "追問"]
     assert emails[0]["body"] == "您好\n連結"  # 段落換行保留；腳本、圖片、連結網址都去掉
+    assert emails[1]["body"] == "請問進度？"
     assert emails[1]["is_read"] is False
 
 
@@ -203,6 +208,10 @@ def test_followup_email_makes_resume_unread_and_read_endpoint(
 
 def test_html_to_text() -> None:
     assert html_to_text("<div>第一行<br>第二行</div><style>p{}</style>&lt;b&gt;") == "第一行\n第二行\n<b>"
+    assert html_to_text(
+        "<table><tr><th>最高學歷</th>\n<td>世新大學</td></tr>"
+        "<tr><td>就業狀態</td><td>在學中</td></tr></table>"
+    ) == "最高學歷　世新大學\n就業狀態　在學中"
 
 
 # ---------- 上一份／下一份 ----------
