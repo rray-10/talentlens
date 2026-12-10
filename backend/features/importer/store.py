@@ -82,6 +82,13 @@ def _parse(mail: RawEmail, client: LLMClient | None) -> tuple[ParsedResume, dict
     return None
 
 
+def _unsupported_resume(target: RawEmail) -> ParsedResume:
+    """手動匯入遇到尚無解析器的格式：無來源、無職缺，標示解析失敗，交給 HR 人工確認。"""
+    resume = ParsedResume(source=None, parse_failed=True, email=sender_address(target.sender))
+    resume.warnings.append("格式尚未支援，請人工確認並補填")
+    return resume
+
+
 def _guard(resume: ParsedResume) -> ParsedResume:
     """防呆：讀不到姓名或應徵職缺，代表格式可能改了。不准存成「完整」，改標解析失敗交給 HR 確認。"""
     missing = [label for label, value in (("姓名", resume.name), ("應徵職缺", resume.platform_title)) if not value]
@@ -249,8 +256,11 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
     target = forwarded.original if forwarded else mail  # 轉寄信：用原信的平台、主旨、投遞時間
     parsed = _parse(target, client)  # type: ignore[arg-type]
     if parsed is None:
-        # 還沒有對應的解析器：不記錄，之後加上解析器重跑即可處理
-        return ImportResult(message_id, "不支援的格式", note=mail.subject)
+        if imported_by is None:
+            # 自動收信／資料夾批次：還沒有對應的解析器，不記錄，之後加上解析器重跑即可處理
+            return ImportResult(message_id, "不支援的格式", note=mail.subject)
+        # 手動匯入：不可略過（規格 22.5），建立「待指派＋解析失敗」履歷，信件與原檔照樣保留給 HR 處理
+        parsed = (_unsupported_resume(target), {}, set())
     resume, sections, sensitive = parsed
     if forwarded and not resume.referrer:
         resume.referrer = forwarded.forwarded_by  # schema：同事轉寄時記轉寄人

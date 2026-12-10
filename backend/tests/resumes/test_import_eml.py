@@ -77,7 +77,9 @@ def test_import_counts_and_creates_pending_resume(
     processed = conn.execute("SELECT kind, via, imported_by FROM processed_messages").fetchone()
     assert (processed["kind"], processed["via"], processed["imported_by"]) == ("應徵", "匯入", RECRUITER_A)
 
-    assert Path(conn.execute("SELECT raw_path FROM emails").fetchone()["raw_path"]).is_file()
+    # raw_path 與 store 一致：相對於 data/
+    raw_relative = conn.execute("SELECT raw_path FROM emails").fetchone()["raw_path"]
+    assert (raw_root / "data" / raw_relative).is_file()
 
     log = conn.execute("SELECT action, user_id FROM access_logs WHERE action = 'import_emails'").fetchone()
     assert log is not None and log["user_id"] == RECRUITER_A

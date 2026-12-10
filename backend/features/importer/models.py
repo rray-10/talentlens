@@ -31,7 +31,7 @@ class Language:
 
 @dataclass
 class ParsedResume:
-    source: str
+    source: str | None  # None：尚無來源（手動匯入的未支援格式），resumes.source 允許 NULL
     platform_title: str | None = None
     applied_at: str | None = None  # YYYY-MM-DD HH:MM:SS
     platform_code: str | None = None
