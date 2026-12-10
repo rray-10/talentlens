@@ -3,7 +3,7 @@
 // 接法：只改本檔中「自己那個元件」的內容（開啟自己的彈窗），props 不變；P03、P04 頁面不用改。
 // 完成後呼叫 props 的 onDone，頁面會重新查詢。權限（哪些角色看得到按鈕）由頁面處理，這裡不用判斷。
 //
-//   ImportEmailsButton  P03 Page Header「匯入信件」   → Aiden（US-17）
+//   ImportEmailsButton  P03 Page Header「匯入信件」   → Aiden（US-17，彈窗在 features/importer/）
 //   BatchArchiveButton  P03 批次操作列「批次封存」    → 欣芮（US-12，封存原因彈窗）
 //   ForwardButton       P04 動作列「轉寄」           → 阿圭（US-10，轉寄與轉寄確認彈窗）
 //   ArchiveButton       P04 動作列「封存」           → 欣芮（US-12）
@@ -13,6 +13,7 @@ import { Button, Modal, Tooltip, message } from 'antd';
 import { ApiError } from '../../api/client';
 import { archiveResume, batchArchiveResumes, restoreResume } from '../../api/resumes';
 import { ReasonModal } from '../../components/ReasonModal';
+import { ImportEmailsModal } from '../importer/ImportEmailsModal';
 import { ARCHIVE_REASONS, type ArchiveReason } from '../../lib/constants';
 
 function Placeholder({
@@ -49,8 +50,14 @@ export interface ImportEmailsButtonProps {
   onDone: () => void;
 }
 
-export function ImportEmailsButton(_props: ImportEmailsButtonProps) {
-  return <Placeholder label="匯入信件" owner="Aiden" />;
+export function ImportEmailsButton({ onDone }: ImportEmailsButtonProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>匯入信件</Button>
+      <ImportEmailsModal open={open} onClose={() => setOpen(false)} onDone={onDone} />
+    </>
+  );
 }
 
 export interface BatchArchiveButtonProps {

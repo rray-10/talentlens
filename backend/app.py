@@ -17,6 +17,7 @@ from backend.features.jobs.router import router as jobs_router
 from backend.features.accounts.router import router as accounts_router
 from backend.features.auth.dev_login import router as dev_login_router
 from backend.features.auth.router import router as auth_router
+from backend.features.importer.router import router as importer_router
 
 
 def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
@@ -40,6 +41,7 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     app.include_router(assign_router, prefix="/api")
     app.include_router(org_router, prefix="/api")
     app.include_router(resumes_router, prefix="/api")  # 阿崴：履歷列表與詳情
+    app.include_router(importer_router, prefix="/api")  # Aiden：匯入信件（US-17）
     if os.environ.get("TL_DEV_QUICK_LOGIN", "1") != "0":  # 測試用快速登入預設開啟，設為 0 關閉；上線前移除
         app.include_router(dev_login_router, prefix="/api")
     return app
