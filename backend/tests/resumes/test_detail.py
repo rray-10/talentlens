@@ -50,13 +50,9 @@ def test_recruiter_other_job_is_403(client: TestClient, add_resume: ResumeFactor
     assert (res.status_code, res.json()["code"]) == (403, "FORBIDDEN")
 
 
-def test_manager_only_forwarded_to_self(client: TestClient, add_resume: ResumeFactory, forward) -> None:
-    mine = add_resume()
-    not_mine = add_resume()
-    forward(mine, MANAGER_A)
-    forward(not_mine, MANAGER_B)
-    assert get(client, mine, MANAGER_A).status_code == 200
-    assert get(client, not_mine, MANAGER_A).status_code == 403
+def test_manager_has_no_resume_access(client: TestClient, add_resume: ResumeFactory) -> None:
+    rid = add_resume()
+    assert get(client, rid, MANAGER_A).status_code == 403
 
 
 # ---------- 內容 ----------
@@ -112,29 +108,11 @@ def test_detail_never_returns_hidden_personal_fields(client: TestClient, add_res
         assert hidden not in resume
 
 
-def test_unclassified_and_archived(client: TestClient, add_resume: ResumeFactory) -> None:
-    rid = add_resume(job_id=None, archived_at="2026-12-05 10:00:00", archive_reason="不符資格", archived_by=ADMIN)
+def test_unclassified_resume_shows_pending_job(client: TestClient, add_resume: ResumeFactory) -> None:
+    rid = add_resume(job_id=None)
     body = get(client, rid).json()
     assert body["resume"]["job_title"] == "待指派"
     assert body["resume"]["recruiter"] is None
-    assert body["resume"]["archive_reason"] == "不符資格"
-    assert body["resume"]["archived_at"] == "2026-12-05T10:00:00+08:00"
-    assert body["next_statuses"] == []  # 已封存不能變更狀態
-
-
-def test_manager_view_is_read_only(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, forward
-) -> None:
-    rid = add_resume(status="已轉寄主管")
-    forward(rid, MANAGER_A)
-    forward(rid, MANAGER_B)
-    conn.execute("INSERT INTO notes (resume_id, author_id, content) VALUES (?, ?, '內部備註')", (rid, RECRUITER_A))
-    conn.commit()
-    body = get(client, rid, MANAGER_A).json()
-    assert body["can_edit"] is False
-    assert body["next_statuses"] == []
-    assert body["notes"] is None  # 備註整塊不給用人主管
-    assert [f["recipient"] for f in body["forwards"]] == ["黃建宏"]  # 只看到轉寄給自己的
 
 
 def test_duplicate_link_only_when_accessible(client: TestClient, add_resume: ResumeFactory) -> None:
@@ -370,35 +348,11 @@ def test_note_counts_characters_not_bytes(client: TestClient, add_resume: Resume
 # ---------- 用人主管：只看轉寄給自己的，全部唯讀 ----------
 
 
-def test_manager_scope_across_detail_apis(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, forward, data_dir: Path
-) -> None:
-    newest = add_resume(status="已轉寄主管", received_at="2026-12-03 09:00:00")
-    middle = add_resume(status="已轉寄主管", received_at="2026-12-02 09:00:00", job_id=JOB_B)
-    oldest = add_resume(status="面試中", received_at="2026-12-01 09:00:00")
-    failed = add_resume(status="待篩選", received_at="2026-12-01 08:00:00")
-    forward(newest, MANAGER_A)
-    forward(middle, MANAGER_B)  # 轉給別的主管
-    forward(oldest, MANAGER_A)
-    forward(failed, MANAGER_A, "失敗")  # 寄送失敗不算
-
-    # 上一份／下一份只在自己看得到的範圍裡移動，跳過轉給別人的
-    assert neighbors(client, newest, MANAGER_A) == (None, oldest)
-    assert neighbors(client, oldest, MANAGER_A) == (newest, None)
-    for rid in (middle, failed):
-        assert get(client, rid, MANAGER_A).status_code == 403
-        assert client.get(f"/api/resumes/{rid}/neighbors", headers=as_user(MANAGER_A)).status_code == 403
-
-    # 附件：自己的可以預覽，別人的 403
-    (data_dir / "attachments" / "cv.pdf").write_bytes(b"%PDF")
-    mine = add_attachment(conn, add_email(conn, newest), "cv.pdf", "attachments/cv.pdf")
-    theirs = add_attachment(conn, add_email(conn, middle, message_id="m2"), "cv.pdf", "attachments/cv.pdf")
-    assert client.get(f"/api/resumes/{newest}/attachments/{mine}", headers=as_user(MANAGER_A)).status_code == 200
-    assert client.get(f"/api/resumes/{middle}/attachments/{theirs}", headers=as_user(MANAGER_A)).status_code == 403
-
-    # 標記信件已讀不算修改，主管可以；但不能碰別人的
-    assert client.post(f"/api/resumes/{newest}/emails/read", headers=as_user(MANAGER_A)).status_code == 204
-    assert client.post(f"/api/resumes/{middle}/emails/read", headers=as_user(MANAGER_A)).status_code == 403
+def test_manager_gets_403_on_detail_neighbors_and_notes(client: TestClient, add_resume: ResumeFactory) -> None:
+    rid = add_resume()
+    assert get(client, rid, MANAGER_A).status_code == 403
+    assert client.get(f"/api/resumes/{rid}/neighbors", headers=as_user(MANAGER_A)).status_code == 403
+    assert client.post(f"/api/resumes/{rid}/notes", json={"content": "x"}, headers=as_user(MANAGER_A)).status_code == 403
 
 
 def test_manager_cannot_write_even_own_resume(client: TestClient, add_resume: ResumeFactory, forward) -> None:
@@ -422,14 +376,13 @@ SENSITIVE_KEYS = (
 )
 
 
-@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A, MANAGER_A])
+@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A])
 def test_detail_never_returns_sensitive_fields(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, forward, user: int
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, user: int
 ) -> None:
     rid = add_resume()
     conn.execute("UPDATE resumes SET nationality = ? WHERE id = ?", ("中華民國", rid))
     conn.commit()
-    forward(rid, MANAGER_A)
     res = get(client, rid, user)
     assert res.status_code == 200
     resume = res.json()["resume"]

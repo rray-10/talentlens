@@ -140,7 +140,7 @@ export function JobForm({ mode, initial, onSaved, onCancel, onDirtyChange }: Job
               options={(recruiters.data?.items ?? []).map((r) => ({ value: r.id, label: r.name }))}
             />
           </Form.Item>
-          <Form.Item name="hiring_manager_id" label="用人主管（轉寄預設收件人）" rules={[{ required: true, message: '請選擇用人主管' }]} style={{ minWidth: 260 }}>
+          <Form.Item name="hiring_manager_id" label="用人主管" rules={[{ required: true, message: '請選擇用人主管' }]} style={{ minWidth: 260 }}>
             <Select
               placeholder="請選擇用人主管"
               loading={managers.isPending}

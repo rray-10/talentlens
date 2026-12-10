@@ -145,9 +145,8 @@ def add_resumes(
     seed: int = 42,
     now: datetime = datetime(2026, 12, 7, 10, 0, 0),
 ) -> int:
-    """寫入 count 筆履歷。jobs 為 [{"id": 職缺 id, "manager_id": 用人主管 id}, ...]。回傳寫入筆數。"""
+    """寫入 count 筆履歷。jobs 為 [{"id": 職缺 id, ...}, ...]。回傳寫入筆數。"""
     rng = random.Random(seed)
-    job_manager = {j["id"]: j["manager_id"] for j in jobs}
     written = 0
     for i in range(count):
         written += 1
@@ -161,14 +160,13 @@ def add_resumes(
         status = (
             "待篩選"
             if parse_failed
-            else rng.choices(["待篩選", "已轉寄主管", "面試中", "已錄取", "未錄取"], [50, 20, 12, 5, 13])[0]
+            else rng.choices(["待篩選", "面試中", "已錄取", "未錄取"], [70, 12, 5, 13])[0]
         )
         if job_id is None and status != "待篩選":
-            status = "待篩選"  # 待指派的履歷尚未對應職缺，不會進入轉寄流程
+            status = "待篩選"  # 待指派的履歷尚未對應職缺
         # 讓面試中的一部分直接成為已錄取（不改動上面的隨機抽取，資料其餘部分維持不變）
         if status == "面試中" and i % 3 == 0:
             status = "已錄取"
-        archived = rng.random() < 0.1
         row = {
             "job_id": job_id,
             "status": status,
@@ -184,9 +182,6 @@ def add_resumes(
             "major": None if parse_failed else major,
             "degree": None if parse_failed else rng.choice(DEGREES),
             "experience_range": None if parse_failed or rng.random() < 0.1 else exp_range,
-            "archived_at": (received + timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S") if archived else None,
-            "archive_reason": rng.choice(["不符資格", "已婉拒", "其他"]) if archived else None,
-            "archived_by": recruiter_id if archived else None,
         }
         row["experience_min_years"] = exp_min if row["experience_range"] else None
         cols = ", ".join(row)
@@ -199,16 +194,5 @@ def add_resumes(
             conn.executemany(
                 "INSERT INTO resume_skills (resume_id, skill) VALUES (?, ?)",
                 [(resume_id, s) for s in rng.sample(SKILLS, 3)],
-            )
-        # 轉寄過的履歷狀態至少是「已轉寄主管」；未錄取的有一部分是轉寄後才被刷掉
-        if status in ("已轉寄主管", "面試中", "已錄取") or (status == "未錄取" and rng.random() < 0.3):
-            # 轉寄給該職缺的用人主管（職缺指定的預設收件人）
-            manager = job_manager[job_id]
-            # 轉寄時間緊接在收件之後（預設會是種子資料產生的當下，會讓過去各週的轉寄數都是 0）
-            sent_at = (received + timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S")
-            conn.execute(
-                "INSERT INTO forwards (batch_id, resume_id, sender_id, recipient_id, subject, result, sent_at)"
-                " VALUES (?, ?, ?, ?, '[履歷推薦]', '成功', ?)",
-                (f"dev-{resume_id}", resume_id, recruiter_id, manager, sent_at),
             )
     return written

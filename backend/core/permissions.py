@@ -1,6 +1,6 @@
 # 履歷資料範圍（平台層，只有欣芮修改）
 # 所有履歷查詢（列表、搜尋、詳情、統計、附件）都要套用這裡的條件，不得自行寫 WHERE 繞過。
-# 範圍依「目前」的職缺負責人與轉寄紀錄計算，不寫進 Session，因此更換負責人後立即生效。
+# 範圍依「目前」的職缺負責人計算，不寫進 Session，因此更換負責人後立即生效。用人主管本版不開放履歷。
 import sqlite3
 from typing import List, Tuple
 
@@ -17,12 +17,7 @@ def resume_scope(user: CurrentUser, alias: str = "r") -> Tuple[str, List[object]
             f"{alias}.job_id IN (SELECT id FROM jobs WHERE recruiter_id = ?)",
             [user.id],
         )
-    if user.role == "manager":
-        return (
-            f"{alias}.id IN (SELECT resume_id FROM v_manager_resumes WHERE manager_id = ?)",
-            [user.id],
-        )
-    return "0 = 1", []  # 未知角色不給任何資料
+    return "0 = 1", []  # 用人主管與未知角色本版不給任何履歷
 
 
 def can_access_resume(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> bool:

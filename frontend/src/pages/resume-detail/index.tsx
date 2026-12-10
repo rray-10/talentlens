@@ -93,9 +93,7 @@ function ResumeDetailContent({ id }: { id: number }) {
   }
 
   const detail = detailQuery.data;
-  const archived = detail.resume.archived_at !== null;
-  // 已封存的履歷回 P05 /archived；用人主管沒有 P05 權限，一律帶原條件回列表
-  const backTo = archived && detail.can_edit ? '/archived' : `/resumes${search}`;
+  const backTo = `/resumes${search}`;
   const prevId = neighborsQuery.data?.prev_id ?? null;
   const nextId = neighborsQuery.data?.next_id ?? null;
 
@@ -131,11 +129,6 @@ function ResumeDetailContent({ id }: { id: number }) {
           detail={detail}
           changing={statusMutation.isPending}
           onChangeStatus={(status) => statusMutation.mutate(status)}
-          onReload={reload}
-          onArchived={() => {
-            reload();
-            navigate(`/resumes${search}`);
-          }}
         />
       ) : null}
 
@@ -167,7 +160,7 @@ function ResumeDetailContent({ id }: { id: number }) {
           </Card>
         ) : null}
         <Card title="紀錄" size="small">
-          <HistoryPanel history={detail.status_history} forwards={detail.forwards} />
+          <HistoryPanel history={detail.status_history} />
         </Card>
       </Space>
     </>

@@ -4,7 +4,7 @@
 # 履歷列表的範圍條件（scope_condition）套在 v_resume_base 系列檢視表上，規則與 core/permissions.py 一致：
 #   - admin：全部（含待指派）
 #   - recruiter：自己負責職缺的履歷；待指派不在列表內（待指派佇列另有 API）
-#   - manager：只有成功轉寄給自己的履歷
+#   - manager：本版不開放（轉寄已移除，見 wireframe C-05）
 from __future__ import annotations
 
 from backend.core.deps import CurrentUser, get_current_user  # noqa: F401  （router 直接依賴這裡）
@@ -16,9 +16,4 @@ def scope_condition(user: CurrentUser, alias: str = "v") -> tuple[str, list[obje
         return "1 = 1", []
     if user.role == "recruiter":
         return f"{alias}.recruiter_id = ?", [user.id]
-    if user.role == "manager":
-        return (
-            f"{alias}.id IN (SELECT resume_id FROM v_manager_resumes WHERE manager_id = ?)",
-            [user.id],
-        )
-    return "1 = 0", []
+    return "1 = 0", []  # manager 與未知角色：本版不給任何履歷

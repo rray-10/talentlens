@@ -1,6 +1,6 @@
 // P03 履歷列表：條件全部存在網址上，任一條件變更都重新查詢
 import { useEffect, useRef, useState } from 'react';
-import { Button, Typography, message } from 'antd';
+import { Button, Tooltip, Typography, message } from 'antd';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { fetchJobOptions, fetchResumeList, type BatchStatusResponse } from '../../api/resumes';
@@ -128,6 +128,7 @@ export function ResumesPage() {
         extra={
           <>
             {data !== undefined ? <Typography.Text type="secondary">共 {total} 筆</Typography.Text> : null}
+            {editable ? <Tooltip title="列表匯出尚未實作（後端 API 待開發）"><Button disabled>匯出 Excel</Button></Tooltip> : null}
             {editable ? <ImportEmailsButton onDone={reloadList} /> : null}
           </>
         }
@@ -158,10 +159,6 @@ export function ResumesPage() {
               reloadList();
             }}
             onStatusError={(text) => void messageApi.error(text)}
-            onArchived={(count) => {
-              void messageApi.success(`已封存 ${count} 筆`);
-              reloadList();
-            }}
           />
         ) : null}
         {content}

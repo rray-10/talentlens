@@ -9,7 +9,6 @@ from backend.features.resumes.status import (
     StatusChangeError,
     change_status,
     manual_next_statuses,
-    mark_forwarded,
 )
 
 from .conftest import ADMIN, RECRUITER_A, ResumeFactory
@@ -77,13 +76,6 @@ def test_not_found(conn: sqlite3.Connection) -> None:
     assert (err.value.http_status, err.value.code) == (404, "NOT_FOUND")
 
 
-def test_archived_cannot_change(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
-    rid = add_resume(archived_at="2026-12-02 10:00:00", archive_reason="其他", archived_by=ADMIN)
-    with pytest.raises(StatusChangeError) as err:
-        change_status(conn, rid, "未錄取", operator_id=ADMIN)
-    assert (err.value.http_status, err.value.code) == (409, "ARCHIVED")
-
-
 def test_concurrent_change_is_not_overwritten(
     conn: sqlite3.Connection, add_resume: ResumeFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -112,57 +104,3 @@ def test_does_not_commit(conn: sqlite3.Connection, add_resume: ResumeFactory) ->
     conn.rollback()
     assert status_of(conn, rid) == "面試中"
     assert [h[0] for h in history(conn, rid)] == ["建立"]
-
-
-def test_system_change_has_no_operator(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
-    rid = add_resume()
-    mark_forwarded(conn, rid, operator_id=None)
-    conn.commit()
-    assert history(conn, rid)[-1] == ("狀態變更", None, "待篩選", "已轉寄主管")
-
-
-# ---------- 轉寄（阿圭呼叫） ----------
-
-
-def test_mark_forwarded_from_pending(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
-    rid = add_resume(status="待篩選")
-    assert mark_forwarded(conn, rid, operator_id=RECRUITER_A) == "已轉寄主管"
-    conn.commit()
-    assert status_of(conn, rid) == "已轉寄主管"
-    assert history(conn, rid)[-1] == ("狀態變更", RECRUITER_A, "待篩選", "已轉寄主管")
-
-
-@pytest.mark.parametrize("current", ["已轉寄主管", "面試中", "已錄取", "未錄取"])
-def test_mark_forwarded_keeps_other_statuses(
-    conn: sqlite3.Connection, add_resume: ResumeFactory, current: str
-) -> None:
-    rid = add_resume(status=current)
-    assert mark_forwarded(conn, rid, operator_id=RECRUITER_A) == current
-    conn.commit()
-    assert status_of(conn, rid) == current
-    assert [h[0] for h in history(conn, rid)] == ["建立"]  # 沒有多寫狀態紀錄
-
-
-def test_mark_forwarded_rejects_archived(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
-    rid = add_resume(archived_at="2026-12-02 10:00:00", archive_reason="其他", archived_by=ADMIN)
-    with pytest.raises(StatusChangeError) as err:
-        mark_forwarded(conn, rid, operator_id=RECRUITER_A)
-    assert err.value.code == "ARCHIVED"
-
-
-# ---------- 還原（欣芮）：不需要呼叫狀態變更，狀態自然回到封存前 ----------
-
-
-def test_restore_keeps_status_before_archive(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
-    rid = add_resume(status="面試中")
-    conn.execute(
-        "UPDATE resumes SET archived_at = '2026-12-05 10:00:00', archive_reason = '其他', archived_by = ? WHERE id = ?",
-        (ADMIN, rid),
-    )
-    conn.execute(
-        "UPDATE resumes SET archived_at = NULL, archive_reason = NULL, archived_by = NULL, updated_by = ? WHERE id = ?",
-        (RECRUITER_A, rid),
-    )
-    conn.commit()
-    assert status_of(conn, rid) == "面試中"
-    assert history(conn, rid)[-2:] == [("封存", ADMIN, "面試中", "面試中"), ("還原", RECRUITER_A, "面試中", "面試中")]

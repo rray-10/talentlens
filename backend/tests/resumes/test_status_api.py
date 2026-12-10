@@ -49,12 +49,6 @@ def test_forwarded_status_cannot_be_set_manually(client: TestClient, add_resume:
     assert (res.status_code, res.json()["code"]) == (400, "FORWARD_ONLY")
 
 
-def test_archived_409(client: TestClient, add_resume: ResumeFactory) -> None:
-    rid = add_resume(archived_at="2026-12-02 10:00:00", archive_reason="其他", archived_by=ADMIN)
-    res = patch_status(client, rid, "未錄取")
-    assert (res.status_code, res.json()["code"]) == (409, "ARCHIVED")
-
-
 def test_not_found_404(client: TestClient) -> None:
     res = patch_status(client, 999, "未錄取")
     assert (res.status_code, res.json()["code"]) == (404, "NOT_FOUND")
@@ -118,25 +112,9 @@ def test_batch_validation(client: TestClient) -> None:
         assert (res.status_code, res.json()["code"]) == (400, "VALIDATION_ERROR"), body
 
 
-def test_batch_forward_only_and_archived(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
-) -> None:
+def test_batch_forward_only(client: TestClient, add_resume: ResumeFactory) -> None:
     pending = add_resume(status="待篩選")
-    archived = add_resume(status="待篩選")
-    conn.execute(
-        "UPDATE resumes SET archived_at = '2026-12-01 10:00:00', archive_reason = '其他', archived_by = ? WHERE id = ?", (ADMIN, archived)
-    )
-    conn.commit()
-    # 「已轉寄主管」不能批次手動設定
     res = client.post(
         "/api/resumes/batch-status", json={"ids": [pending], "status": "已轉寄主管"}, headers=as_user(ADMIN)
     )
     assert [(f["id"], f["code"]) for f in res.json()["failed"]] == [(pending, "FORWARD_ONLY")]
-    # 已封存的履歷不能變更，其他筆照常成功
-    res = client.post(
-        "/api/resumes/batch-status", json={"ids": [archived, pending], "status": "未錄取"}, headers=as_user(ADMIN)
-    )
-    body = res.json()
-    assert body["succeeded"] == [pending]
-    assert [(f["id"], f["code"]) for f in body["failed"]] == [(archived, "ARCHIVED")]
-    assert [status_of(conn, i) for i in (pending, archived)] == ["未錄取", "待篩選"]

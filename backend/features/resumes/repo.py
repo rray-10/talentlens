@@ -160,12 +160,10 @@ def list_resumes(
     order: str = DEFAULT_ORDER,
     page: int = 1,
     page_size: int = PAGE_SIZE,
-    archived: bool = False,
 ) -> ResumeListPage:
-    """P03 列表（未封存）；archived=True 為 P05 已封存列表，多回傳封存時間與原因。"""
+    """P03 履歷列表。"""
     where_sql, params = _where(user, filters)
-    # 表名只來自這裡的常數，不接受外部輸入
-    view = "v_archived_list" if archived else "v_resume_list"
+    view = "v_resume_list"  # 表名只來自這裡的常數，不接受外部輸入
 
     total = conn.execute(
         f"SELECT count(*) FROM {view} v WHERE {where_sql}", params
@@ -179,8 +177,7 @@ def list_resumes(
         f"""
         SELECT v.id, v.received_at, v.name, v.job_id, v.job_title, v.source,
                v.school, v.major, v.degree, v.experience_range, v.status, v.recruiter,
-               v.parse_failed, v.needs_manual_fill, v.duplicate_of, v.is_read,
-               v.archived_at, v.archive_reason
+               v.parse_failed, v.needs_manual_fill, v.duplicate_of, v.is_read
         FROM {view} v
         WHERE {where_sql}
         ORDER BY {_order_by(sort, order)}
@@ -191,7 +188,6 @@ def list_resumes(
 
     items = [
         {
-            **({"archived_at": _to_iso(r["archived_at"]), "archive_reason": r["archive_reason"]} if archived else {}),
             "id": r["id"],
             "received_at": _to_iso(r["received_at"]),
             "name": r["name"],

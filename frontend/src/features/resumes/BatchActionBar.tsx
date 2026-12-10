@@ -1,11 +1,10 @@
-// P03 批次操作列：「已選 N 筆」「批次變更狀態 ▾」「批次封存」。勾選 ≥ 1 筆才顯示，用人主管不渲染（由頁面控制）。
+// P03 批次操作列：「已選 N 筆」「批次變更狀態 ▾」。勾選 ≥ 1 筆才顯示，用人主管不渲染（由頁面控制）。
 import { useState } from 'react';
 import { Button, Dropdown, Space, Tooltip, Typography } from 'antd';
 import { ChevronDown } from 'lucide-react';
 import { ApiError } from '../../api/client';
 import { batchChangeResumeStatus, type BatchStatusResponse, type ResumeListItem } from '../../api/resumes';
 import type { ResumeStatus } from '../../lib/constants';
-import { BatchArchiveButton } from './ActionSlots';
 import { commonNextStatuses } from './statusFlow';
 
 export interface BatchActionBarProps {
@@ -14,10 +13,9 @@ export interface BatchActionBarProps {
   onStatusChanged: (result: BatchStatusResponse, status: ResumeStatus) => void;
   /** 批次變更整個失敗（網路、權限等） */
   onStatusError: (message: string) => void;
-  onArchived: (archivedCount: number) => void;
 }
 
-export function BatchActionBar({ selected, onStatusChanged, onStatusError, onArchived }: BatchActionBarProps) {
+export function BatchActionBar({ selected, onStatusChanged, onStatusError }: BatchActionBarProps) {
   const [submitting, setSubmitting] = useState(false);
   const options = commonNextStatuses(selected.map((item) => item.status));
   const noCommon = options.length === 0;
@@ -74,7 +72,6 @@ export function BatchActionBar({ selected, onStatusChanged, onStatusError, onArc
           {statusButton}
         </Dropdown>
       )}
-      <BatchArchiveButton resumeIds={selected.map((item) => item.id)} onDone={onArchived} />
     </div>
   );
 }

@@ -41,8 +41,8 @@ export function AdminTabs({ dirty = false }: AdminTabsProps) {
         activeKey={activeKey}
         onChange={handleChange}
         items={[
-          { key: accountsPath, label: '帳號' },
-          { key: jobsPath, label: '職缺與負責人' },
+          { key: accountsPath, label: '權限設定' },
+          { key: jobsPath, label: '職缺設定' },
           { key: teamsPath, label: '組別' },
         ]}
       />

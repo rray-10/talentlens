@@ -18,7 +18,7 @@ export interface Recruiter {
   name: string;
 }
 
-/** 啟用中的用人主管；給轉寄收件人勾選清單用（阿圭）。停用的主管不會出現。 */
+/** 啟用中的用人主管；給職缺表單的用人主管選單用。停用的主管不會出現。 */
 export interface ManagerOption {
   id: number;
   name: string;

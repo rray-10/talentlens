@@ -9,7 +9,7 @@ export interface HomeTarget {
 const HOME_BY_ROLE: Record<Role, HomeTarget> = {
   admin: { path: '/', label: '回到首頁' },
   recruiter: { path: '/', label: '回到首頁' },
-  manager: { path: '/resumes', label: '回到履歷列表' },
+  manager: { path: '/', label: '回到首頁' },
 };
 
 export function getHomeTarget(role: Role): HomeTarget {

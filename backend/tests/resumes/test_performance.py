@@ -52,13 +52,13 @@ def timed_get(client: TestClient, url: str, user: int) -> float:
     return elapsed
 
 
-@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A, MANAGER_A], ids=["admin", "recruiter", "manager"])
+@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A], ids=["admin", "recruiter"])
 def test_list_and_search_within_limit(seeded: TestClient, user: int) -> None:
     slow = {url: t for url in LIST_URLS if (t := timed_get(seeded, url, user)) > LIMIT_SECONDS}
     assert slow == {}
 
 
-@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A, MANAGER_A], ids=["admin", "recruiter", "manager"])
+@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A], ids=["admin", "recruiter"])
 def test_detail_and_neighbors_within_limit(seeded: TestClient, user: int) -> None:
     # 取這個角色列表中間的一筆，帶篩選與排序算上一份／下一份
     middle = seeded.get("/api/resumes?page=5", headers=as_user(user)).json()["items"][0]["id"]

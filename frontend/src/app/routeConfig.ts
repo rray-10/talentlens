@@ -1,15 +1,17 @@
 // 路由設定：唯一登記處。每條路由只寫一次（路徑、允許角色、選單），
 // routes.tsx 的守門、menu.ts 的側邊選單、登入頁的 next 權限判斷都從這裡產生。
-import { Archive, FileText, LayoutDashboard, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { FileText, LayoutDashboard, Settings, type LucideIcon } from 'lucide-react';
 import { matchPath } from 'react-router-dom';
-import { ROLES, type Role } from '../auth/roles';
+import type { Role } from '../auth/roles';
+
+// 履歷相關頁面本版只給人資（用人主管本版不開放，見 wireframe C-05）
+const HR_ROLES: readonly Role[] = ['admin', 'recruiter'];
 
 export type RouteKey =
   | 'login'
   | 'dashboard'
   | 'resumes'
   | 'resumeDetail'
-  | 'archived'
   | 'adminAccounts'
   | 'adminJobs'
   | 'adminTeams'
@@ -43,22 +45,16 @@ export const ROUTE_CONFIG: readonly RouteEntry[] = [
   {
     key: 'resumes',
     path: '/resumes',
-    roles: ROLES,
+    roles: HR_ROLES,
     menu: { label: '履歷', icon: FileText, activePrefix: '/resumes' },
   },
-  { key: 'resumeDetail', path: '/resumes/:id', roles: ROLES },
-  {
-    key: 'archived',
-    path: '/archived',
-    roles: ['admin', 'recruiter'],
-    menu: { label: '已封存履歷', icon: Archive, activePrefix: '/archived' },
-  },
-  // 權限管理有兩個分頁（帳號、職缺與負責人）；選單預設進「帳號」
+  { key: 'resumeDetail', path: '/resumes/:id', roles: HR_ROLES },
+  // 設定有兩個分頁（權限設定、職缺設定）；選單預設進「權限設定」
   {
     key: 'adminAccounts',
     path: '/admin/accounts',
     roles: ['admin'],
-    menu: { label: '權限管理', icon: ShieldCheck, activePrefix: '/admin' },
+    menu: { label: '設定', icon: Settings, activePrefix: '/admin' },
   },
   {
     key: 'adminJobs',

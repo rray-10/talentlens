@@ -123,7 +123,7 @@ export function AdminTeamsPage() {
   return (
     <>
       <PageHeader
-        title="權限管理"
+        title="設定"
         extra={
           <Button type="primary" disabled={query.isError} onClick={() => openForm({ mode: 'create' })}>
             新增組別

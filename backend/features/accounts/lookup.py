@@ -3,8 +3,7 @@
 #   GET /api/lookup/teams：啟用中的組別，登入者皆可讀
 #   GET /api/lookup/recruiters：啟用中的招募專員，只給系統管理員（職缺表單）
 #   GET /api/lookup/jobs：職缺選項，只給 admin、recruiter（待指派的指派彈窗）
-#   GET /api/lookup/managers：啟用中的用人主管，只給 admin、recruiter（轉寄勾選清單）
-# 用人主管本身不能使用轉寄，因此 manager 讀取此清單回 403。
+#   GET /api/lookup/managers：啟用中的用人主管，只給 admin、recruiter（職缺表單的用人主管選單）
 import sqlite3
 
 from fastapi import APIRouter, Depends

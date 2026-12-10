@@ -23,9 +23,8 @@ RESUME_FIELDS = (
     "school", "major", "degree", "graduation_year", "other_education",
     "experience_range", "certificates", "driving_license", "links",
     "cover_letter", "autobiography",
-    "archived_at", "archive_reason",
 )
-TIME_FIELDS = ("received_at", "applied_at", "archived_at")
+TIME_FIELDS = ("received_at", "applied_at")
 BOOL_FIELDS = ("parse_failed", "needs_manual_fill")
 
 
@@ -62,7 +61,6 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         resume[key] = _to_iso(r[key])
     for key in BOOL_FIELDS:
         resume[key] = bool(r[key])
-    archived = r["archived_at"] is not None
 
     duplicate_of = r["duplicate_of"]
     duplicate_accessible = (
@@ -135,24 +133,6 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         )
     ]
 
-    # 用人主管只看到轉寄給自己的列
-    forward_filter, forward_params = ("", []) if editable else (" AND f.recipient_id = ?", [user.id])
-    forwards = [
-        {
-            "sent_at": _to_iso(f["sent_at"]),
-            "recipient": f["recipient"],
-            "result": f["result"],
-            "error_message": f["error_message"],
-            "sender": f["sender"],
-        }
-        for f in conn.execute(
-            "SELECT f.sent_at, ru.name AS recipient, f.result, f.error_message, su.name AS sender"
-            " FROM forwards f JOIN users ru ON ru.id = f.recipient_id JOIN users su ON su.id = f.sender_id"
-            f" WHERE f.resume_id = ?{forward_filter} ORDER BY f.sent_at DESC, f.id DESC",
-            [resume_id, *forward_params],
-        )
-    ]
-
     # 備註是 HR 內部紀錄：用人主管整塊不回傳（待確認事項 #5 的建議）
     notes = list_notes(conn, resume_id) if editable else None
 
@@ -165,10 +145,9 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         "emails": emails,
         "attachments": attachments,
         "status_history": history,
-        "forwards": forwards,
         "notes": notes,
         "can_edit": editable,
-        "next_statuses": manual_next_statuses(str(r["status"])) if editable and not archived else [],
+        "next_statuses": manual_next_statuses(str(r["status"])) if editable else [],
     }
 
 

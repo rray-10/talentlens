@@ -61,11 +61,11 @@ def test_recruiter_sees_only_own_jobs_and_not_unclassified(conn, make_user):
     assert can_access_resume(conn, _as(s["rec_a"], "recruiter"), s["r3"]) is False
 
 
-def test_manager_sees_only_successfully_forwarded_resumes(conn, make_user):
+def test_manager_sees_no_resumes(conn, make_user):
     s = _seed(conn, make_user)
     manager = _as(s["manager"], "manager", "研發部")
-    assert _visible(conn, manager) == [s["r1"]]
-    assert can_access_resume(conn, manager, s["r2"]) is False
+    assert _visible(conn, manager) == []
+    assert can_access_resume(conn, manager, s["r1"]) is False
 
 
 def test_reassigning_job_takes_effect_without_relogin(conn, make_user):

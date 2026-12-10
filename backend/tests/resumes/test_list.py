@@ -72,19 +72,9 @@ def test_changing_job_owner_takes_effect_immediately(
     assert a in ids(client, RECRUITER_B)
 
 
-def test_manager_sees_only_successful_forwards_to_self(
-    client: TestClient, add_resume: ResumeFactory, forward
-) -> None:
-    mine = add_resume()
-    failed = add_resume()
-    others = add_resume()
+def test_manager_list_is_empty(client: TestClient, add_resume: ResumeFactory) -> None:
     add_resume()
-    forward(mine, MANAGER_A)
-    forward(mine, MANAGER_A)  # 重複轉寄不重複出現
-    forward(failed, MANAGER_A, "失敗")
-    forward(others, MANAGER_B)
-    assert ids(client, MANAGER_A) == [mine]
-    assert ids(client, MANAGER_B) == [others]
+    assert ids(client, MANAGER_A) == []
 
 
 def test_archived_resumes_are_hidden(client: TestClient, add_resume: ResumeFactory) -> None:

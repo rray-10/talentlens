@@ -118,7 +118,7 @@ export function AdminJobsPage() {
   return (
     <>
       <PageHeader
-        title="權限管理"
+        title="設定"
         extra={
           <Button type="primary" disabled={query.isError} onClick={() => requestEdit({ mode: 'create' })}>
             新增職缺
