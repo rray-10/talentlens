@@ -34,11 +34,11 @@ def pending_assignments(
         "SELECT r.id, r.received_at, r.name, r.source, r.platform_title, r.school, r.major, r.degree, "
         "r.experience_range, r.suggested_job_id, sj.title AS suggested_job_title "
         "FROM resumes r LEFT JOIN jobs sj ON sj.id = r.suggested_job_id "
-        "WHERE r.job_id IS NULL AND r.archived_at IS NULL "
+        "WHERE r.job_id IS NULL "
         "ORDER BY r.received_at DESC, r.id DESC LIMIT 200"
     ).fetchall()
     total = conn.execute(
-        "SELECT COUNT(*) FROM resumes WHERE job_id IS NULL AND archived_at IS NULL"
+        "SELECT COUNT(*) FROM resumes WHERE job_id IS NULL"
     ).fetchone()[0]
     items = [
         {
@@ -67,14 +67,12 @@ def assign_job(
     conn: sqlite3.Connection = Depends(get_db),
 ):
     resume = conn.execute(
-        "SELECT id, job_id, archived_at, source, platform_title FROM resumes WHERE id = ?", (resume_id,)
+        "SELECT id, job_id, source, platform_title FROM resumes WHERE id = ?", (resume_id,)
     ).fetchone()
     if resume is None:
         raise ApiError(404, "NOT_FOUND", "找不到此履歷")
     if not resume_visible(conn, user, resume_id):
         raise ApiError(403, "FORBIDDEN", "你沒有權限執行此操作")
-    if resume["archived_at"] is not None:
-        raise ApiError(409, "RESUME_ARCHIVED", "已封存的履歷不能指派職缺，請先還原")
 
     job = conn.execute("SELECT id, title FROM jobs WHERE id = ?", (body.job_id,)).fetchone()
     if job is None:

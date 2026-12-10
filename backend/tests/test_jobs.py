@@ -203,16 +203,13 @@ def test_assign_remember_alias_then_later_matches(client, make_user, conn):
     assert [a[0] for a in aliases] == ["程式設計師"]
 
 
-def test_assign_rejects_archived_and_invisible_and_manager(client, make_user, conn):
+def test_assign_rejects_invisible_and_manager(client, make_user, conn):
     ids = _setup(make_user, conn)
     admin = _client_for(client.app, "admin@example.com")
     job = admin.post("/api/admin/jobs", json=_job_body(ids)).json()["job"]
     other = admin.post("/api/admin/jobs", json=_job_body(ids, title="另一職缺")).json()["job"]
-    conn.execute(
-        "INSERT INTO resumes (job_id, received_at, archived_at, archive_reason, archived_by) "
-        "VALUES (NULL, '2026-12-07 10:00:00', '2026-12-07 11:00:00', '其他', ?)", (ids["rec_a"],)
-    )
-    archived_id = conn.execute("SELECT MAX(id) FROM resumes").fetchone()[0]
+    conn.execute("INSERT INTO resumes (job_id, received_at) VALUES (NULL, '2026-12-07 10:00:00')")
+    pending_id = conn.execute("SELECT MAX(id) FROM resumes").fetchone()[0]
     conn.execute(
         "INSERT INTO resumes (job_id, received_at) VALUES (?, '2026-12-07 10:00:00')", (other["id"],)
     )
@@ -220,7 +217,7 @@ def test_assign_rejects_archived_and_invisible_and_manager(client, make_user, co
     conn.commit()
 
     rec_a = _client_for(TestClient(client.app).app, "rec-a@example.com")
-    assert rec_a.post(f"/api/resumes/{archived_id}/assign-job", json={"job_id": job["id"]}).json()["code"] == "RESUME_ARCHIVED"
+    assert rec_a.post(f"/api/resumes/{pending_id}/assign-job", json={"job_id": job["id"]}).status_code == 200
 
     # 招募甲負責 job，看不到 other（屬於別人的職缺）→ 不能動它
     rec_b_job = admin.post("/api/admin/jobs", json={**_job_body(ids, title="乙的職缺"), "recruiter_id": conn.execute("SELECT id FROM users WHERE email = 'rec-b@example.com'").fetchone()[0]}).json()["job"]
@@ -229,7 +226,7 @@ def test_assign_rejects_archived_and_invisible_and_manager(client, make_user, co
     assert rec_a.post(f"/api/resumes/{owned_by_other}/assign-job", json={"job_id": job["id"]}).status_code == 403
 
     mgr = _client_for(TestClient(client.app).app, "mgr@example.com")
-    assert mgr.post(f"/api/resumes/{archived_id}/assign-job", json={"job_id": job["id"]}).status_code == 403
+    assert mgr.post(f"/api/resumes/{pending_id}/assign-job", json={"job_id": job["id"]}).status_code == 403
 
 
 def test_alias_conflict_on_remember(client, make_user, conn):
