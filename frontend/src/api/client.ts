@@ -8,6 +8,8 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export interface RequestOptions {
   method?: HttpMethod;
   body?: unknown;
+  /** 上傳檔案用的 multipart 內容；設定時不做 JSON 編碼，由瀏覽器自動帶上 Content-Type 與邊界 */
+  formData?: FormData;
 }
 
 /**
@@ -81,20 +83,23 @@ async function readErrorBody(response: Response): Promise<ErrorBody> {
  * 用法：const resumes = await apiRequest<ResumeListResponse>('/resumes?page=1');
  */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body } = options;
+  const { method = 'GET', body, formData } = options;
 
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (body !== undefined) {
+  if (formData === undefined && body !== undefined) {
     headers['Content-Type'] = 'application/json';
+  }
+
+  let requestBody: BodyInit | undefined;
+  if (formData !== undefined) {
+    requestBody = formData;
+  } else if (body !== undefined) {
+    requestBody = JSON.stringify(body);
   }
 
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    response = await fetch(`${API_BASE_URL}${path}`, { method, headers, body: requestBody });
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR', '網路連線失敗');
   }

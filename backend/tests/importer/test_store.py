@@ -14,9 +14,6 @@ from backend.features.importer import store
 
 from .test_bank_a import SAMPLE_HTML
 
-PROPOSED_RAW_TABLE = (Path(__file__).resolve().parents[3] / "docs" / "specs" / "匯入原始欄位表提案（給欣芮）.md")
-
-
 def make_eml(message_id: str, html: str = SAMPLE_HTML, date: str = "Thu, 01 Oct 2026 09:30:00 +0800") -> bytes:
     msg = EmailMessage()
     msg["From"] = "王小明應徵履歷 <jobbank@bank-a.example.com>"
@@ -127,8 +124,6 @@ def test_unsupported_format_is_left_for_later(conn: sqlite3.Connection) -> None:
 
 
 def test_raw_fields_keep_everything_and_flag_sensitive(conn: sqlite3.Connection) -> None:
-    sql = PROPOSED_RAW_TABLE.read_text(encoding="utf-8").split("```sql", 1)[1].split("```", 1)[0]
-    conn.executescript(sql)  # 模擬欣芮套用提案的 migration
     store.import_eml(conn, make_eml("<m1@test>"))
     rows = {(r["section"], r["field"]): (r["value"], r["is_sensitive"]) for r in conn.execute("SELECT * FROM email_raw_fields")}
     assert rows[("求職者希望條件", "希望待遇")] == ("月薪 60,000 元", 0)
