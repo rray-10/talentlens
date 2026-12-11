@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -339,9 +340,17 @@ def import_folder(conn: sqlite3.Connection, folder: Path, imported_by: int | Non
     return [import_eml(conn, raw, imported_by, client) for raw in raws]
 
 
-def reparse_failed(conn: sqlite3.Connection, client: LLMClient | None | object = _DEFAULT) -> list[int]:
+def reparse_failed(
+    conn: sqlite3.Connection,
+    client: LLMClient | None | object = _DEFAULT,
+    *,
+    exclude: Collection[int] = (),
+    on_failed: Callable[[int], None] | None = None,
+) -> list[int]:
     """之前 AI 失敗（或當時沒設定 AI）的內推／自薦，用原始 .eml 再解析一次。
-    只填入目前是空白的欄位（HR 已手動填的不覆蓋）；成功才取消「解析失敗」標記。回傳補好的履歷 id。"""
+    只填入目前是空白的欄位（HR 已手動填的不覆蓋）；成功才取消「解析失敗」標記。回傳補好的履歷 id。
+    已封存的履歷不處理。exclude：要跳過的履歷 id（例如自動收信用來限制重試次數）；
+    on_failed：某筆這次仍解析失敗時呼叫，參數為履歷 id。"""
     if client is _DEFAULT:
         client = default_client()
     if client is None:
@@ -350,8 +359,12 @@ def reparse_failed(conn: sqlite3.Connection, client: LLMClient | None | object =
     rows = conn.execute(
         "SELECT r.id, e.raw_path FROM resumes r JOIN emails e ON e.resume_id = r.id AND e.kind = '應徵' "
         "WHERE r.parse_failed = 1 AND r.source IN ('內推', '自行投遞') AND e.raw_path IS NOT NULL"
+        " AND r.archived_at IS NULL"
     ).fetchall()
+    skip = set(exclude)
     for row in rows:
+        if row["id"] in skip:
+            continue
         path = db.ROOT / "data" / row["raw_path"]
         if not path.is_file():
             continue
@@ -360,6 +373,8 @@ def reparse_failed(conn: sqlite3.Connection, client: LLMClient | None | object =
         target = forwarded.original if forwarded else mail
         resume = freeform.to_resume(freeform.extract_raw(target), target, client)  # type: ignore[arg-type]
         if resume.parse_failed:
+            if on_failed is not None:
+                on_failed(row["id"])
             continue
         current = dict(conn.execute("SELECT * FROM resumes WHERE id = ?", (row["id"],)).fetchone())
         updates = {

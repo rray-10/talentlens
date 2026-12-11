@@ -9,6 +9,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { ErrorPanel } from '../../components/ErrorPanel';
 import { PageHeader } from '../../components/PageHeader';
 import { ImportEmailsButton } from '../../features/resumes/ActionSlots';
+import { FetchMailboxButton } from '../../features/importer/FetchMailboxButton';
 import { BatchActionBar } from '../../features/resumes/BatchActionBar';
 import { canEditResumes } from '../../features/resumes/permissions';
 import { ResumeFilterBar } from '../../features/resumes/ResumeFilterBar';
@@ -128,6 +129,7 @@ export function ResumesPage() {
         extra={
           <>
             {data !== undefined ? <Typography.Text type="secondary">共 {total} 筆</Typography.Text> : null}
+            {editable ? <FetchMailboxButton onDone={reloadList} /> : null}
             {editable ? <ImportEmailsButton onDone={reloadList} /> : null}
           </>
         }

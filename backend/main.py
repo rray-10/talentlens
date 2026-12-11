@@ -12,3 +12,8 @@ from backend.features.forwarding.router import router as forwarding_router  # no
 
 app.include_router(dashboard_router, prefix="/api")
 app.include_router(forwarding_router, prefix="/api")
+
+# 自動收信（每日排程與「立即抓信」）：阿崴
+from backend.features.importer.fetch_router import router as fetch_router  # noqa: E402
+
+app.include_router(fetch_router, prefix="/api")
