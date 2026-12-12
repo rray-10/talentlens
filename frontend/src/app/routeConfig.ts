@@ -14,6 +14,7 @@ export type RouteKey =
   | 'adminJobs'
   | 'adminTeams'
   | 'forbidden'
+  | 'devParseLog' // DEV-PARSE-LOG 開發用（上線前移除）
   | 'notFound';
 
 export interface RouteMenu {
@@ -70,6 +71,8 @@ export const ROUTE_CONFIG: readonly RouteEntry[] = [
     path: '/admin/teams',
     roles: ['admin'],
   },
+  // DEV-PARSE-LOG 開發用（上線前移除）
+  { key: 'devParseLog', path: '/dev/parse-log', roles: ['admin'] },
   { key: 'forbidden', path: '/403' },
   { key: 'notFound', path: '*' },
 ];

@@ -8,6 +8,7 @@ import { AppLayout } from '../layout/AppLayout';
 import { AdminAccountsPage } from '../pages/admin/accounts';
 import { AdminJobsPage } from '../pages/admin/jobs';
 import { AdminTeamsPage } from '../pages/admin/teams';
+import { DevParseLogPage } from '../pages/dev/parse-log'; // DEV-PARSE-LOG 開發用（上線前移除）
 import { ArchivedPage } from '../pages/archived';
 import { DashboardPage } from '../pages/dashboard';
 import { ForbiddenPage } from '../pages/forbidden';
@@ -62,6 +63,11 @@ export const router = createBrowserRouter([
       {
         path: getRoute('archived').path,
         element: guarded('archived', <ArchivedPage />),
+      },
+      {
+        // DEV-PARSE-LOG 開發用（上線前移除）
+        path: getRoute('devParseLog').path,
+        element: guarded('devParseLog', <DevParseLogPage />),
       },
       {
         // 別名：/admin 導向權限管理的預設分頁（不是獨立路由，不登記在 routeConfig）
