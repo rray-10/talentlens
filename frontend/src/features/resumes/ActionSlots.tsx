@@ -45,6 +45,25 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
 }
 
+/**
+ * 交給 wei 的功能預留按鈕（匯出 Excel、匯出所選、同步信件）。
+ * 灰色、hover 顯示「wei 開發中」，點擊只跳出同樣的提示；不是 disabled，所以提示才能觸發。
+ * 接上功能時：替換這個元件的 onClick 與樣式即可，頁面不用改。
+ */
+export function WeiPendingButton({ label }: { label: string }) {
+  return (
+    <Tooltip title="wei 開發中">
+      <Button
+        aria-disabled="true"
+        onClick={() => message.info('wei 開發中')}
+        style={{ background: '#f0f0f0', borderColor: '#d9d9d9', color: '#8c8c8c', cursor: 'not-allowed' }}
+      >
+        {label}
+      </Button>
+    </Tooltip>
+  );
+}
+
 export interface ImportEmailsButtonProps {
   /** 匯入完成（按「完成」關閉彈窗）後呼叫，P03 會重新查詢列表 */
   onDone: () => void;

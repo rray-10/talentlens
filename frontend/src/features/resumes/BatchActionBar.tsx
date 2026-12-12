@@ -5,7 +5,7 @@ import { ChevronDown } from 'lucide-react';
 import { ApiError } from '../../api/client';
 import { batchChangeResumeStatus, type BatchStatusResponse, type ResumeListItem } from '../../api/resumes';
 import type { ResumeStatus } from '../../lib/constants';
-import { BatchArchiveButton } from './ActionSlots';
+import { BatchArchiveButton, WeiPendingButton } from './ActionSlots';
 import { commonNextStatuses } from './statusFlow';
 
 export interface BatchActionBarProps {
@@ -75,6 +75,7 @@ export function BatchActionBar({ selected, onStatusChanged, onStatusError, onArc
         </Dropdown>
       )}
       <BatchArchiveButton resumeIds={selected.map((item) => item.id)} onDone={onArchived} />
+      <WeiPendingButton label="匯出所選" />
     </div>
   );
 }
