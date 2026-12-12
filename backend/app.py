@@ -42,6 +42,10 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     app.include_router(org_router, prefix="/api")
     app.include_router(resumes_router, prefix="/api")  # 阿崴：履歷列表與詳情
     app.include_router(importer_router, prefix="/api")  # Aiden：匯入信件（US-17）
+    if os.environ.get("TL_DEV_PARSE_LOG") == "1":  # 開發用解析紀錄檢視頁；上線前移除（README「開發用：解析紀錄」）
+        from backend.features.importer.dev_parse_log import router as dev_parse_log_router
+
+        app.include_router(dev_parse_log_router, prefix="/api")
     if os.environ.get("TL_DEV_QUICK_LOGIN", "1") != "0":  # 測試用快速登入預設開啟，設為 0 關閉；上線前移除
         app.include_router(dev_login_router, prefix="/api")
     return app
