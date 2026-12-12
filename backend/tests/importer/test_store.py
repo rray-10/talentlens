@@ -120,7 +120,10 @@ def test_unsupported_format_is_left_for_later(conn: sqlite3.Connection) -> None:
     msg["Message-ID"] = "<x@test>"
     msg.set_content("hello")
     assert store.import_eml(conn, msg.as_bytes()).outcome == "不支援的格式"
-    assert conn.execute("SELECT COUNT(*) FROM processed_messages").fetchone()[0] == 0
+    # 不建履歷，但要留紀錄；之後補上解析器時同一封信會再跑一次
+    assert conn.execute("SELECT kind FROM processed_messages").fetchone()[0] == "不支援的格式"
+    assert conn.execute("SELECT COUNT(*) FROM resumes").fetchone()[0] == 0
+    assert store.import_eml(conn, msg.as_bytes()).outcome == "不支援的格式"
 
 
 def test_raw_fields_keep_everything_and_flag_sensitive(conn: sqlite3.Connection) -> None:

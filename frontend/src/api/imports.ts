@@ -14,6 +14,8 @@ export interface ImportResult {
   added: number;
   duplicate: number;
   followup: number;
+  /** 非應徵信、尚未支援的格式、找不到原信的追問：未建立履歷，但有記錄或說明 */
+  skipped: number;
   unreadable: number;
   results: ImportFileResult[];
 }
