@@ -8,7 +8,7 @@ import { useCurrentUser } from '../../auth/useCurrentUser';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorPanel } from '../../components/ErrorPanel';
 import { PageHeader } from '../../components/PageHeader';
-import { ImportEmailsButton } from '../../features/resumes/ActionSlots';
+import { ImportEmailsButton, WeiPendingButton } from '../../features/resumes/ActionSlots';
 import { BatchActionBar } from '../../features/resumes/BatchActionBar';
 import { canEditResumes } from '../../features/resumes/permissions';
 import { ResumeFilterBar } from '../../features/resumes/ResumeFilterBar';
@@ -128,7 +128,13 @@ export function ResumesPage() {
         extra={
           <>
             {data !== undefined ? <Typography.Text type="secondary">共 {total} 筆</Typography.Text> : null}
-            {editable ? <ImportEmailsButton onDone={reloadList} /> : null}
+            {editable ? (
+              <>
+                <WeiPendingButton label="同步信件" />
+                <WeiPendingButton label="匯出 Excel" />
+                <ImportEmailsButton onDone={reloadList} />
+              </>
+            ) : null}
           </>
         }
       />
