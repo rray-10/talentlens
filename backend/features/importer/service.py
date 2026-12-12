@@ -52,7 +52,11 @@ def _classify(result: ImportResult) -> tuple[str, str]:
     if outcome == "重複投遞":
         return NEW, f"新增履歷 #{result.resume_id}，與 #{result.duplicate_of} 為同一人投遞同一職缺（重複投遞）"
     if outcome == "已處理過":
-        return DUPLICATE, f"此信件已匯入過，對應履歷 #{result.resume_id}"
+        if result.resume_id is not None:
+            if result.note == "追問":
+                return DUPLICATE, f"此追問信先前已掛回履歷 #{result.resume_id}，本次未重複寫入"
+            return DUPLICATE, f"此信件已匯入過（{result.note or '應徵'}），對應履歷 #{result.resume_id}"
+        return DUPLICATE, f"此信件先前已處理過（{result.note or '未建立履歷'}），本次未重複寫入"
     if outcome.startswith("追問"):
         if result.resume_id is not None:
             return FOLLOWUP, f"掛回履歷 #{result.resume_id}"
@@ -95,5 +99,5 @@ def import_files(
         except Exception as exc:  # noqa: BLE001 - 單封失敗不影響整批，原因顯示給 HR
             conn.rollback()
             logger.exception("匯入信件失敗")
-            summary.results.append(FileResult(name, UNREADABLE, f"無法讀取：{exc}"[:200]))
+            summary.results.append(FileResult(name, UNREADABLE, f"無法讀取（{type(exc).__name__}）"))
     return summary
