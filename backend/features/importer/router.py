@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from backend.core.access_log import log_access
 from backend.core.deps import CurrentUser, require_role
 
-from .service import MAX_FILE_BYTES, MAX_FILES, ImportLimitError, import_files
+from .service import MAX_FILE_BYTES, MAX_FILES, SKIPPED, ImportLimitError, import_files
 from backend.db import get_conn
 
 router = APIRouter(prefix="/imports", tags=["匯入信件"])
@@ -28,6 +28,7 @@ class ImportResultOut(BaseModel):
     added: int
     duplicate: int
     followup: int
+    skipped: int
     unreadable: int
     results: list[FileResultOut]
 
@@ -70,6 +71,7 @@ def import_eml(
         added=summary.count("新增"),
         duplicate=summary.count("已存在略過"),
         followup=summary.count("追問掛回"),
+        skipped=summary.count(SKIPPED),
         unreadable=summary.count("無法讀取"),
         results=[FileResultOut(file_name=r.file_name, outcome=r.outcome, detail=r.detail) for r in summary.results],
     )

@@ -79,4 +79,4 @@ def test_followup_without_resume_is_retried_later(conn: sqlite3.Connection) -> N
     reply = _mail("Re: 應徵 Java 後端工程師", "王小明 <ming.wang@example.com>", text="有收到嗎？", message_id="<re@test>")
     assert store.import_eml(conn, reply).outcome == "追問（找不到原應徵信）"
     store.import_eml(conn, make_eml("<m1@test>"))  # 原應徵信之後才進來
-    assert store.import_eml(conn, reply).outcome == "追問"  # 重跑時找到並掛上
+    assert store.import_eml(conn, reply).outcome == "已處理過"  # 原應徵信進來時已自動掛上（見 test_pending_followup）

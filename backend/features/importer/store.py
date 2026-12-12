@@ -9,8 +9,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -18,8 +20,11 @@ from pathlib import Path
 from backend import db
 from backend.features.jobs.normalize import normalize_title
 
+from .attachments import check_attachment
+from .contact import normalize_email, normalize_phone
 from .classify import classify, sender_address
-from .eml import RawEmail, read_eml
+from .eml import RawEmail, read_eml, scan_mail
+from . import llm as llm_module
 from .forward import unwrap
 from .llm import LLMClient, default_client
 from .models import ParsedResume
@@ -227,13 +232,17 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
         client = default_client()
     mail = read_eml(raw)
     message_id = mail.message_id or "sha256:" + hashlib.sha256(raw).hexdigest()
+    # 既有資料的 message_id 可能保留尖括號（<...>），新信件已去掉，兩種寫法都要比對
     done = conn.execute(
-        "SELECT kind, resume_id, retry_count FROM processed_messages WHERE message_id = ?", (message_id,)
+        "SELECT kind, resume_id, retry_count FROM processed_messages WHERE message_id IN (?, ?)",
+        (message_id, f"<{message_id}>"),
     ).fetchone()
     # 處理失敗可重試；追問信當時找不到原履歷的，也再找一次
     retry_failed = done and done["kind"] == "處理失敗" and done["retry_count"] < MAX_RETRY
     retry_followup = done and done["kind"] == "追問" and done["resume_id"] is None
-    if done and not (retry_failed or retry_followup):
+    # 不支援的格式：每次都重跑，之後補上解析器就會自動處理
+    retry_unsupported = done and done["kind"] == "不支援的格式"
+    if done and not (retry_failed or retry_followup or retry_unsupported):
         return ImportResult(message_id, "已處理過", resume_id=done["resume_id"])
 
     kind = classify(mail)
@@ -247,13 +256,29 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
 
     forwarded = unwrap(mail)
     target = forwarded.original if forwarded else mail  # 轉寄信：用原信的平台、主旨、投遞時間
+    started = time.monotonic()  # DEV-PARSE-LOG
     parsed = _parse(target, client)  # type: ignore[arg-type]
     if parsed is None:
-        # 還沒有對應的解析器：不記錄，之後加上解析器重跑即可處理
+        # 還沒有對應的解析器：記錄下來（不建履歷），之後加上解析器重跑即可處理
+        with conn:
+            _record(conn, message_id, "不支援的格式", None, imported_by)
+        _log_parse(conn, message_id, None, None, client, started, "不支援的格式")  # DEV-PARSE-LOG
         return ImportResult(message_id, "不支援的格式", note=mail.subject)
     resume, sections, sensitive = parsed
+    # 聯絡方式先驗證再寫入：格式錯誤的不存（資料庫也會拒絕），並提醒 HR
+    resume.email, email_problem = normalize_email(resume.email)
+    resume.phone, phone_problem = normalize_phone(resume.phone)
+    resume.warnings.extend(problem for problem in (email_problem, phone_problem) if problem)
+    # 內文的隱藏文字與可疑提示詞：保留可見內容，但在警告中標出來，請 HR 留意
+    scan = scan_mail(target)
+    if scan.hidden_removed:
+        resume.warnings.append(f"信件含 {scan.hidden_removed} 個隱藏內容（白字或透明等），已排除，請留意")
+    resume.warnings.extend(f"內文含可疑字句（已保留，請留意）：{hint}" for hint in scan.injection_hints)
     if forwarded and not resume.referrer:
         resume.referrer = forwarded.forwarded_by  # schema：同事轉寄時記轉寄人
+    # 附件的防毒與格式檢查在交易之外做（掃描可能耗時，不應持有寫入鎖）
+    attachments, attachment_warnings = _prepare_attachments(target)
+    resume.warnings.extend(attachment_warnings)
     received_at = target.received_at.strftime("%Y-%m-%d %H:%M:%S")
     try:
         with conn:  # 一封信一個交易：任何一步失敗就全部不寫
@@ -269,17 +294,84 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
             )
             email_id = int(cursor.lastrowid or 0)
             _insert_raw_fields(conn, email_id, sections, sensitive)
-            _save_attachments(conn, email_id, target)
+            _save_attachments(conn, email_id, attachments)
             _record(conn, message_id, "應徵", resume_id, imported_by)
+            # 追問先到的信：現在找到原履歷了，自動掛上
+            _attach_pending_followups(conn, resume_id, resume.email, imported_by)
     except sqlite3.Error as exc:
+        # 只記例外類別，不記錄例外文字（SQL、路徑等可能含個資或內部細節）
+        problem = type(exc).__name__
         with conn:
-            _record(conn, message_id, "處理失敗", None, imported_by, str(exc)[:500])
-        return ImportResult(message_id, "處理失敗", error=str(exc))
+            _record(conn, message_id, "處理失敗", None, imported_by, problem)
+        _log_parse(conn, message_id, None, resume.source, client, started, "處理失敗", error=problem)  # DEV-PARSE-LOG
+        return ImportResult(message_id, "處理失敗", error=f"寫入資料庫失敗（{problem}）")
+    _log_parse(conn, message_id, resume_id, resume.source, client, started, "重複投遞" if duplicate_of else "新增",  # DEV-PARSE-LOG
+               filled=_filled_count(resume))
     return ImportResult(
         message_id, "重複投遞" if duplicate_of else "新增", resume_id=resume_id, job_id=job_id,
         duplicate_of=duplicate_of, warnings=resume.warnings,
         note=f"同事轉寄：{forwarded.forwarded_by}" if forwarded else None,
     )
+
+
+# DEV-PARSE-LOG 開發用（上線前移除）
+def _dev_parse_log_enabled() -> bool:
+    return os.environ.get("TL_DEV_PARSE_LOG") == "1"
+
+
+def _filled_count(resume: ParsedResume) -> int:
+    return sum(1 for value in vars(resume).values() if value not in (None, "", [], ()))
+
+
+# DEV-PARSE-LOG 開發用（上線前移除）
+def _log_parse(conn: sqlite3.Connection, message_id: str, resume_id: int | None, parser: str | None,
+               client: object | None, started: float, outcome: str, filled: int | None = None,
+               error: str | None = None) -> None:
+    """開發用解析紀錄（TL_DEV_PARSE_LOG=1 才寫）。不存 Message-ID 原文、不存內容；表不存在時略過，移除功能不會影響匯入。"""
+    if not _dev_parse_log_enabled():
+        return
+    provider, model = llm_module.describe(client)
+    key = hashlib.sha256(message_id.encode("utf-8")).hexdigest()[:32]
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO dev_parse_runs (message_key, resume_id, parser, ai_provider, ai_model, duration_ms,"
+                " outcome, fields_filled, error) VALUES (?,?,?,?,?,?,?,?,?)",
+                (key, resume_id, parser, provider, model, int((time.monotonic() - started) * 1000), outcome,
+                 filled, (error or "")[:300] or None),
+            )
+    except sqlite3.OperationalError:
+        pass  # 資料表已移除時照常匯入
+
+
+def _attach_pending_followups(conn: sqlite3.Connection, resume_id: int, email: str | None,
+                             imported_by: int | None) -> int:
+    """把先前找不到原信的追問掛到這份新履歷底下。原檔不存在時保留待處理，不丟掉。不 commit。"""
+    if not email:
+        return 0
+    rows = conn.execute(
+        "SELECT message_id, raw_path, received_at FROM pending_followups WHERE sender_email = ?",
+        (email.strip().lower(),),
+    ).fetchall()
+    attached = 0
+    for row in rows:
+        path = db.ROOT / "data" / row["raw_path"]
+        if not path.is_file():
+            continue
+        mail = read_eml(path.read_bytes())
+        conn.execute(
+            "INSERT INTO emails (resume_id, kind, message_id, subject, sender, body_text, body_html,"
+            " raw_path, received_at, imported_by) VALUES (?, '追問', ?, ?, ?, ?, ?, ?, ?, ?)",
+            (resume_id, row["message_id"], mail.subject, mail.sender, mail.body_text, mail.body_html,
+             row["raw_path"], row["received_at"], imported_by),
+        )
+        conn.execute(
+            "UPDATE processed_messages SET kind = '追問', resume_id = ?, last_error = NULL WHERE message_id = ?",
+            (resume_id, row["message_id"]),
+        )
+        conn.execute("DELETE FROM pending_followups WHERE message_id = ?", (row["message_id"],))
+        attached += 1
+    return attached
 
 
 def _import_followup(conn: sqlite3.Connection, raw: bytes, mail: RawEmail, message_id: str,
@@ -293,6 +385,12 @@ def _import_followup(conn: sqlite3.Connection, raw: bytes, mail: RawEmail, messa
     with conn:
         raw_path = _save_raw(raw, mail.received_at.strftime("%Y%m"))
         if row is None:
+            if address:  # 先保存，等原應徵信進來時自動掛上
+                conn.execute(
+                    "INSERT OR IGNORE INTO pending_followups (message_id, sender_email, raw_path, received_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (message_id, address, raw_path, mail.received_at.strftime("%Y-%m-%d %H:%M:%S")),
+                )
             _record(conn, message_id, "追問", None, imported_by, "找不到原應徵信")
             return ImportResult(message_id, "追問（找不到原應徵信）", note=mail.subject)
         conn.execute(
@@ -305,21 +403,44 @@ def _import_followup(conn: sqlite3.Connection, raw: bytes, mail: RawEmail, messa
     return ImportResult(message_id, "追問", resume_id=row["id"], note=mail.subject)
 
 
-def _save_attachments(conn: sqlite3.Connection, email_id: int, mail: RawEmail) -> None:
-    """只收 PDF、DOCX，單檔 10 MB（schema 規則）；其他附件不存，原檔裡仍保留。"""
+@dataclass(frozen=True)
+class _PreparedAttachment:
+    name: str
+    mime_type: str
+    data: bytes
+    relative: str  # 相對於 data/ 的儲存路徑
+
+
+def _prepare_attachments(mail: RawEmail) -> tuple[list[_PreparedAttachment], list[str]]:
+    """只收 PDF、DOCX，單檔 10 MB（schema 規則）；其他附件不存，原檔裡仍保留。
+    每個附件先檢查內容類型、壓縮炸彈與防毒（attachments.py）。不寫入資料庫；回傳可保存的附件與需要給 HR 看的警告。"""
+    prepared: list[_PreparedAttachment] = []
+    warnings: list[str] = []
     for attachment in mail.attachments:
         name = Path(attachment.file_name).name  # 去掉路徑，避免寫到別的資料夾
         if not name.lower().endswith((".pdf", ".docx")) or len(attachment.data) > MAX_ATTACHMENT:
             continue
+        _, refused, found = check_attachment(attachment.data, name)
+        warnings.extend(found)
+        if refused:
+            warnings.append(refused)
+            continue
         digest = hashlib.sha256(attachment.data).hexdigest()[:16]
         relative = f"{ATTACHMENT_DIR}/{digest}_{name}"
-        target = db.ROOT / "data" / relative
+        prepared.append(_PreparedAttachment(name, attachment.mime_type, attachment.data, relative))
+    return prepared, warnings
+
+
+def _save_attachments(conn: sqlite3.Connection, email_id: int, attachments: list[_PreparedAttachment]) -> None:
+    """寫入附件檔與附件列。需在交易內呼叫；檔名以內容雜湊命名，重複的內容不會重複寫檔。"""
+    for item in attachments:
+        target = db.ROOT / "data" / item.relative
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists():
-            target.write_bytes(attachment.data)
+            target.write_bytes(item.data)
         conn.execute(
             "INSERT INTO attachments (email_id, file_name, file_path, mime_type, file_size) VALUES (?,?,?,?,?)",
-            (email_id, name, relative, attachment.mime_type, len(attachment.data)),
+            (email_id, item.name, item.relative, item.mime_type, len(item.data)),
         )
 
 

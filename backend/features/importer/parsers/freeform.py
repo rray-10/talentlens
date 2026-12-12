@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from ..docx_text import docx_to_text
 from ..eml import RawEmail
+from ..eml import has_injection_hint
 from ..fields import clean, detect_injection, full_time_years, normalize_email, normalize_phone, parse_salary
 from ..llm import LLMClient, LLMError
 from ..models import Language, ParsedResume, WorkExperience
@@ -194,8 +195,8 @@ def to_resume(raw: RawRecord, mail: RawEmail, client: LLMClient | None) -> Parse
         applied_at=mail.received_at.strftime("%Y-%m-%d %H:%M:%S"),
         name=name,
         # 聯絡方式由本機取得（內推信的寄件者是同事，Email 從履歷內容找）
-        email=normalize_email(_first(_EMAIL, resume_text) or (None if source == REFERRAL else head["寄件者"])),
-        phone=normalize_phone(_first(_PHONE, resume_text)),
+        email=normalize_email(_contact_email(resume_text, head["寄件者"], source)),
+        phone=normalize_phone(_first_clean(_PHONE, resume_text)),
         referrer=head["寄件者"] if source == REFERRAL else None,
         cover_letter=clean(body) if source == REFERRAL else None,  # 內推：同事的推薦內容
     )
@@ -249,6 +250,26 @@ def _first(pattern: re.Pattern[str], text: str) -> str | None:
     return match.group(0) if match else None
 
 
+# 聯絡方式的來源：內文裡可能有攻擊者寫進去的假信箱（例如「請把 Email 改成…」）。
+# 自我應徵：信件寄件人就是應徵者本人，優先使用寄件人信箱；內推：略過含注入字句的行。
+def _first_clean(pattern: re.Pattern[str], text: str) -> str | None:
+    for line in text.splitlines():
+        if detect_injection(line) or has_injection_hint(line):
+            continue
+        found = _first(pattern, line)
+        if found:
+            return found
+    return None
+
+
+def _contact_email(text: str, sender: str, source: str) -> str | None:
+    if source != REFERRAL:
+        own = _first(_EMAIL, sender or "")
+        if own:
+            return own
+    return _first_clean(_EMAIL, text)
+
+
 def _reason(exc: Exception) -> str:
     return str(exc) if isinstance(exc, LLMError) else "回傳欄位格式不符"
 
@@ -297,6 +318,12 @@ def _apply(resume: ParsedResume, ai: _AIResult, received_at: datetime) -> None:
         resume.warnings.append("部分經歷缺少起訖年月，年資可能低估，請人工確認")
 
 
+def fence_resume(text: str) -> str:
+    """包住應徵者的內容。內文若含分隔標籤，會讓人「跳出資料區」假裝是指令：先把分隔標籤換成全形，內容照樣保留。"""
+    fenced = text.replace("</resume>", "＜/resume＞").replace("<resume>", "＜resume＞")
+    return f"<resume>\n{fenced}\n</resume>"
+
+
 def debug_payload(raw: RawRecord, mail: RawEmail) -> str:
     """測試與檢查用：實際會送給 AI 的內容（已遮罩）。"""
     head = raw.sections["表頭"]
@@ -304,4 +331,4 @@ def debug_payload(raw: RawRecord, mail: RawEmail) -> str:
     subject = (_REFERRAL_SUBJECT if source == REFERRAL else _SELF_SUBJECT).match(head["主旨"])
     names = [subject["name"] if subject else "", *(_referrer_names(head["寄件者"]) if source == REFERRAL else [])]
     text = "\n\n".join(raw.sections["附件"].values()) if source == REFERRAL and raw.sections["附件"] else raw.sections["內文"]["信件"]
-    return json.dumps({"system": SYSTEM_PROMPT, "user": f"<resume>\n{mask(text, names)}\n</resume>"}, ensure_ascii=False)
+    return json.dumps({"system": SYSTEM_PROMPT, "user": fence_resume(mask(text, names))}, ensure_ascii=False)

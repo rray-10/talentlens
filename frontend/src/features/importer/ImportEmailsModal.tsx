@@ -174,7 +174,7 @@ export function ImportEmailsModal({ open, onClose, onDone }: ImportEmailsModalPr
       ) : (
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           <Typography.Text>
-            共 {result.total} 封：新增 {result.added}、已存在略過 {result.duplicate}、追問掛回 {result.followup}、無法讀取 {result.unreadable}
+            共 {result.total} 封：新增 {result.added}、已存在略過 {result.duplicate}、追問掛回 {result.followup}、略過 {result.skipped}、無法讀取 {result.unreadable}
           </Typography.Text>
           {result.results.some((r) => r.outcome !== '新增') && (
             <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 260, overflowY: 'auto' }}>
