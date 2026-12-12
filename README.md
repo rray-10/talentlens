@@ -56,21 +56,91 @@ npm install
 
 **建立資料**（下方「建立開發資料」）。
 
-## 從舊版更新（拉取 stag 後必做）
+## 設定 `.env`（每台電腦自己建立）
 
-資料庫結構在 v3 已經定案。如果你的 `data/app.db` 是舊版建立的，啟動後端時會看到「資料庫版本為 …，與程式預期不符」並停止。這時要清除資料庫，重新建立資料。
+`.env` 放本機設定與金鑰。它已列入 `.gitignore`，**不會被提交，倉庫裡也沒有範本**，每台電腦都要在專案根目錄自己建立。不需要設定也能啟動：未設定 AI 時，自由格式的信會標記為待人工補填。
 
-**步驟（在專案根目錄）**：
+| 變數 | 說明 |
+|---|---|
+| `LLM_PROVIDER` | `ollama`（預設，地端）、`gemini`（僅供假資料測試）、`none`（關閉 AI）。其他值在匯入時會報錯 |
+| `OLLAMA_MODEL` | 地端模型名稱，與 `ollama list` 相同。沒有設定時不使用 AI |
+| `OLLAMA_URL` | 預設 `http://127.0.0.1:11434`，可省略 |
+| `GEMINI_API_KEY` | 只有 `LLM_PROVIDER=gemini` 才需要。**只能用假資料測試，不要用於真實履歷** |
+| `GEMINI_MODEL` | 可省略，預設為輕量模型 |
+
+**注意**：上表的變數會從 `.env` 讀取。其他設定（`CLAMAV_ENABLED`、`CLAMD_HOST`、`CLAMD_PORT`、`CLAMD_SOCKET`、`TL_DEV_PARSE_LOG`、`TALENTLENS_MAIL_MODE`）**不會**讀取 `.env`，要在啟動後端的 shell 用 `export` 設定。
+
+範例（只含非機密設定，金鑰請自行填入）：
+
+```
+LLM_PROVIDER=ollama
+OLLAMA_MODEL=twil-8b-balanced:latest
+OLLAMA_URL=http://127.0.0.1:11434
+```
+
+## 拉取 stag 之後要做的事
+
+資料庫結構的變更以 migration 管理，**不需要刪除資料庫**。後端啟動時會自動套用尚未執行的 migration（`python -m backend.db` 也會做同樣的事）。
 
 ```bash
 git pull origin stag                       # 1. 拉取最新程式
 .venv/bin/pip install -r requirements.txt  # 2. 更新後端套件
-cd frontend && npm install && cd ..        # 3. 更新前端套件
-# 4. 停止正在執行的 uvicorn 與 vite（Ctrl+C）
-rm data/app.db                             # 5. 清除舊資料庫（Windows：del data\app.db）
+cd frontend && npm install && cd ..        # 3. 更新前端套件（依賴有變時）
+.venv/bin/python -m backend.db             # 4. 套用新的 migration，印出 OK 代表完成
 ```
 
-然後依「建立開發資料」重新建立資料。
+只有啟動時出現「資料庫版本為 …，與程式預期不符」，才需要處理：
+
+1. **先備份** `data/app.db`（裡面有個資，備份也要保密）。
+2. 確認目前在哪個分支。版本比程式新，通常是切換過分支；切回對應分支即可。
+3. 版本確定無誤、但仍無法啟動時，把完整錯誤訊息給開發者，不要直接刪除。要重建測試資料時，才依下方「建立開發資料」重新建立。
+
+**給開發者的規則**：migration 檔名的編號必須唯一，只新增、不修改舊檔。編號重複時程式會略過後進的檔案，不會報錯。
+
+## 地端 AI（Ollama）
+
+自由格式的信（內推、自薦）與無法規則解析的內容，可以交給地端模型整理欄位。資料不會離開這台機器。
+
+```bash
+ollama list                                  # 確認模型已下載，例如 twil-8b-balanced:latest
+export LLM_PROVIDER=ollama                   # 使用地端模型（預設值）
+export OLLAMA_MODEL=twil-8b-balanced:latest  # 模型名稱（與 ollama list 相同）
+export OLLAMA_URL=http://127.0.0.1:11434     # 預設值，可省略
+```
+
+這些也可以寫進專案根目錄的 `.env`（見上方「設定 `.env`」）。預設就是地端模型，不會使用雲端服務；`LLM_PROVIDER=none` 可以完全關閉 AI。
+
+**規則**：migration 只能新增、不能修改已經套用過的檔案。要改掉舊的做法，請新增一個編號更大的 migration。
+
+## 附件防毒（ClamAV，免費）
+
+匯入的 PDF、DOCX 會先經過防毒掃描。ClamAV 是免費開源軟體，只在本機執行，不會把附件送到外部。沒有啟用時，附件仍會收下，但會標示「未經防毒掃描」；掃描服務連不上時，附件**不收**，請稍後重新匯入。
+
+```bash
+brew install clamav                        # 1. 安裝（Mac；其他系統見官方文件）
+freshclam                                  # 2. 下載病毒碼（需要網路，第一次較久）
+# 3. 設定 clamd 接受本機 TCP 連線：在 clamd.conf 加入 TCPSocket 3310、TCPAddr 127.0.0.1
+clamd                                      # 4. 啟動掃描服務
+export CLAMAV_ENABLED=1                    # 5. 讓後端使用掃描（預設 127.0.0.1:3310，可用 CLAMD_HOST、CLAMD_PORT 改）
+```
+
+**注意**：病毒碼要定期更新（`freshclam`），否則新的病毒不會被偵測。
+
+## 開發用：解析紀錄（上線前移除）
+
+設定 `TL_DEV_PARSE_LOG=1` 後，每封信的解析器、AI 模型、耗時與結果會寫入 `dev_parse_runs`，並可在 `/dev/parse-log`（只給系統管理員）查看。不存 Message-ID 原文與信件內容。
+
+**移除步驟**（上線前依序做）：
+
+1. 拿掉環境變數 `TL_DEV_PARSE_LOG`。
+2. 刪除 `backend/features/importer/dev_parse_log.py`。
+3. 刪除 `backend/app.py` 中 `TL_DEV_PARSE_LOG` 的區塊。
+4. 刪除 `frontend/src/pages/dev/parse-log/`、`frontend/src/api/devParseLog.ts`。
+5. 刪除 `frontend/src/app/routeConfig.ts` 與 `routes.tsx` 中標示 `DEV-PARSE-LOG` 的行。
+6. 刪除 `backend/features/importer/store.py` 中標示 `DEV-PARSE-LOG` 的程式（搜尋該字串即可找到全部位置）。
+7. 新增 `backend/migrations/0010_drop_dev_parse_runs.sql`，內容為 `DROP TABLE dev_parse_runs;`（編號請接在目前最大的編號之後）。**不要**修改或刪除 `0008_dev_parse_runs.sql`。
+
+搜尋 `DEV-PARSE-LOG` 應該找不到任何結果，才算移除完成。
 
 ## 建立開發資料
 
