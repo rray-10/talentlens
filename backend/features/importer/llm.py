@@ -129,9 +129,75 @@ def _read_json(response: httpx.Response) -> dict[str, Any]:
     return data
 
 
+OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434"
+
+
+class OllamaClient:
+    """地端模型（Ollama，/api/chat）。資料不離開這台機器；`format=json` 要求模型只輸出 JSON。
+    模型名稱與網址由環境變數設定：OLLAMA_MODEL、OLLAMA_URL（預設 127.0.0.1:11434）。"""
+
+    def __init__(self, model: str, base_url: str = OLLAMA_DEFAULT_URL, http: httpx.Client | None = None) -> None:
+        self._model = model
+        self._base = base_url.rstrip("/")
+        self._http = http or httpx.Client(timeout=TIMEOUT_SECONDS)
+        self.last_model: str | None = model
+
+    @property
+    def provider(self) -> str:
+        return "ollama"
+
+    @property
+    def model_name(self) -> str:
+        return self._model
+
+    def extract_json(self, system: str, user: str) -> dict[str, Any]:
+        body = {
+            "model": self._model,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }
+        try:
+            response = self._http.post(f"{self._base}/api/chat", json=body)
+        except httpx.HTTPError as exc:
+            raise LLMError(f"無法連線到 Ollama：{type(exc).__name__}") from None
+        if response.status_code != 200:
+            raise LLMError(f"Ollama 回應 {response.status_code}")
+        try:
+            data = json.loads(response.json()["message"]["content"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise LLMError(f"Ollama 回傳格式無法解析：{type(exc).__name__}") from None
+        if not isinstance(data, dict):
+            raise LLMError("Ollama 回傳的不是 JSON 物件")
+        return data
+
+
 def default_client() -> LLMClient | None:
-    """沒有設定 GEMINI_API_KEY 時回傳 None：自由格式的信照樣建檔，標記待人工補填。"""
-    key = _env("GEMINI_API_KEY")
-    if not key:
+    """選擇 AI 供應者（LLM_PROVIDER）。預設是地端（Ollama），不會自動使用雲端服務：
+    - 未設定或 `ollama`：使用地端模型，需要 OLLAMA_MODEL；沒有設定模型就不用 AI。
+    - `gemini`：雲端（僅供測試，需要 GEMINI_API_KEY）。
+    - `none`：不使用 AI，自由格式的信標記待人工補填。
+    其他值直接拋出 ValueError：拼錯時不默默換成別的供應者（避免誤打到雲端或改用非預期的模型）。
+    """
+    provider = (_env("LLM_PROVIDER") or "ollama").lower()
+    if provider == "none":
         return None
-    return GeminiClient(key, model=_env("GEMINI_MODEL") or DEFAULT_MODEL)
+    if provider == "gemini":
+        key = _env("GEMINI_API_KEY")
+        return GeminiClient(key, model=_env("GEMINI_MODEL") or DEFAULT_MODEL) if key else None
+    if provider == "ollama":
+        model = _env("OLLAMA_MODEL")
+        return OllamaClient(model, _env("OLLAMA_URL") or OLLAMA_DEFAULT_URL) if model else None
+    raise ValueError(f"LLM_PROVIDER 設定值不正確：{provider!r}（可用值：ollama、gemini、none）")
+
+
+def describe(client: object | None) -> tuple[str | None, str | None]:
+    """（供應者, 模型）給解析紀錄用；沒有 AI 時為 (None, None)。"""
+    if client is None:
+        return None, None
+    if isinstance(client, OllamaClient):
+        return client.provider, client.model_name
+    if isinstance(client, GeminiClient):
+        return "gemini", client.last_model or client._model
+    return type(client).__name__, None
