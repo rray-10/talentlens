@@ -6,6 +6,8 @@ import re
 import zipfile
 from html import unescape
 
+from .attachments import zip_problem
+
 _PARAGRAPH = re.compile(r"<w:p[ >].*?</w:p>", re.DOTALL)
 _TEXT = re.compile(r"<w:t(?: [^>]*)?>(.*?)</w:t>", re.DOTALL)
 _MAX_BYTES = 10 * 1024 * 1024  # 與附件上限一致
@@ -13,7 +15,7 @@ _MAX_BYTES = 10 * 1024 * 1024  # 與附件上限一致
 
 def docx_to_text(data: bytes) -> str:
     """一個段落一行；表格的每一格也是段落，所以表格內容一樣會出現。讀不了就回傳空字串。"""
-    if len(data) > _MAX_BYTES:
+    if len(data) > _MAX_BYTES or zip_problem(data):  # 壓縮炸彈、加密或檔案數異常都不讀
         return ""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
