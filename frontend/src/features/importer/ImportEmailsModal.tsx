@@ -29,6 +29,37 @@ function checkFile(file: File, accepted: number): string | undefined {
   return undefined;
 }
 
+type Tone = 'success' | 'warning' | 'danger' | 'secondary';
+
+/** 結果頁依分類分組顯示；標題與說明用人話，避免只看到代碼。 */
+const RESULT_GROUPS: { outcome: string; title: string; hint: string; tone?: Tone }[] = [
+  { outcome: '新增', title: '已新增履歷', hint: '已建立新的履歷。同一人投遞同一職缺會標為重複投遞，仍會建立履歷。', tone: 'success' },
+  { outcome: '追問掛回', title: '追問已掛回原履歷', hint: '這些是應徵者的補充信，已加到他的履歷底下。' },
+  { outcome: '已存在略過', title: '先前已匯入，本次未重複寫入', hint: '同一封信已經匯入過，沒有新增資料。', tone: 'secondary' },
+  { outcome: '略過', title: '略過，未建立履歷', hint: '非應徵信或尚未支援的格式。找不到原應徵信的追問會保留，原信匯入後自動掛回。', tone: 'warning' },
+  { outcome: '無法讀取', title: '無法讀取，需人工處理', hint: '檔案格式或內容有問題，請確認檔案後重新匯入。', tone: 'danger' },
+];
+
+/** 關閉彈窗後的提示。只有真的新增履歷或掛回追問才算成功；全部略過時要明確說明。 */
+function completionToast(result: ImportResult): { type: 'success' | 'warning'; text: string } {
+  const created = result.added;
+  const followed = result.followup;
+  if (created + followed === 0) {
+    return {
+      type: 'warning',
+      text: `沒有新增任何履歷（已匯入過 ${result.duplicate}、略過 ${result.skipped}、無法讀取 ${result.unreadable}）`,
+    };
+  }
+  const parts = [`新增 ${created} 筆履歷`];
+  if (followed > 0) {
+    parts.push(`掛回 ${followed} 封追問`);
+  }
+  if (result.unreadable > 0) {
+    parts.push(`${result.unreadable} 封無法讀取`);
+  }
+  return { type: 'success', text: parts.join('，') };
+}
+
 export interface ImportEmailsModalProps {
   open: boolean;
   onClose: () => void;
@@ -96,11 +127,16 @@ export function ImportEmailsModal({ open, onClose, onDone }: ImportEmailsModalPr
   };
 
   const finish = () => {
-    const wasResult = result !== undefined;
+    const finished = result;
     reset();
     onClose();
-    if (wasResult) {
-      message.success('匯入完成');
+    if (finished !== undefined) {
+      const toast = completionToast(finished);
+      if (toast.type === 'success') {
+        message.success(toast.text);
+      } else {
+        message.warning(toast.text);
+      }
       onDone();
     }
   };
@@ -173,27 +209,42 @@ export function ImportEmailsModal({ open, onClose, onDone }: ImportEmailsModalPr
         </Space>
       ) : (
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          <Typography.Text>
-            共 {result.total} 封：新增 {result.added}、已存在略過 {result.duplicate}、追問掛回 {result.followup}、略過 {result.skipped}、無法讀取 {result.unreadable}
-          </Typography.Text>
-          {result.results.some((r) => r.outcome !== '新增') && (
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 260, overflowY: 'auto' }}>
-              {result.results
-                .filter((r) => r.outcome !== '新增')
-                .map((r, index) => (
-                  <li key={`${r.file_name}-${index}`} style={{ padding: '3px 0' }}>
-                    <Typography.Text type={r.outcome === '無法讀取' ? 'danger' : 'warning'}>
-                      【{r.outcome}】{r.file_name}
-                    </Typography.Text>
-                    {r.detail !== '' && (
-                      <Typography.Text type="secondary" style={{ display: 'block', paddingLeft: 12 }}>
-                        {r.detail}
+          <Alert
+            type={result.added > 0 ? 'success' : 'warning'}
+            showIcon
+            message={result.added > 0 ? `新增 ${result.added} 筆履歷` : '沒有新增任何履歷'}
+            description={`共 ${result.total} 封：已匯入過 ${result.duplicate}、追問掛回 ${result.followup}、略過 ${result.skipped}、無法讀取 ${result.unreadable}`}
+          />
+          {RESULT_GROUPS.map((group) => {
+            const items = result.results.filter((r) => r.outcome === group.outcome);
+            if (items.length === 0) {
+              return null;
+            }
+            return (
+              <div key={group.outcome}>
+                <Typography.Text strong type={group.tone}>
+                  {group.title}（{items.length}）
+                </Typography.Text>
+                <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
+                  {group.hint}
+                </Typography.Text>
+                <ul style={{ listStyle: 'none', padding: 0, margin: '6px 0 0', maxHeight: 200, overflowY: 'auto' }}>
+                  {items.map((r, index) => (
+                    <li key={`${r.file_name}-${index}`} style={{ padding: '4px 0' }}>
+                      <Typography.Text ellipsis={{ tooltip: r.file_name }} style={{ display: 'block', maxWidth: '100%' }}>
+                        {r.file_name}
                       </Typography.Text>
-                    )}
-                  </li>
-                ))}
-            </ul>
-          )}
+                      {r.detail !== '' && (
+                        <Typography.Text type="secondary" style={{ display: 'block', paddingLeft: 12, fontSize: 12 }}>
+                          {r.detail}
+                        </Typography.Text>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
         </Space>
       )}
     </Modal>

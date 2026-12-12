@@ -243,7 +243,7 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
     # 不支援的格式：每次都重跑，之後補上解析器就會自動處理
     retry_unsupported = done and done["kind"] == "不支援的格式"
     if done and not (retry_failed or retry_followup or retry_unsupported):
-        return ImportResult(message_id, "已處理過", resume_id=done["resume_id"])
+        return ImportResult(message_id, "已處理過", resume_id=done["resume_id"], note=done["kind"])
 
     kind = classify(mail)
     if kind == "非應徵信":
