@@ -15,7 +15,9 @@ from fastapi.testclient import TestClient
 from backend.features.common.session import current_user_id
 from backend.features.dashboard.router import get_today
 from backend.features.forwarding.mailer import SimulatedMailer, get_mailer
-from backend.main import app
+from backend.app import create_app
+from backend.features.dashboard.router import router as dashboard_router
+from backend.features.forwarding.router import router as forwarding_router
 from backend.tests.test_dashboard import make_db
 
 
@@ -30,20 +32,22 @@ class RouteTests(unittest.TestCase):
         src.close()
 
         self.mailer = SimulatedMailer()
-        # 路由各自依 app.state.db_path 開連線（見 dashboard/forwarding router），測試改指向暫存檔
-        self._old_db_path = app.state.db_path
-        app.state.db_path = Path(self.path)
-        app.dependency_overrides[get_mailer] = lambda: self.mailer
-        app.dependency_overrides[get_today] = lambda: date(2026, 12, 7)
-        self.client = TestClient(app)
+        # 路由各自依 self.app.state.db_path 開連線（見 dashboard/forwarding router），測試改指向暫存檔
+        # 每個測試各自建立應用程式，指向暫存檔；不 import backend.main（那會在載入時初始化正式資料庫）
+        self.app = create_app(db_path=Path(self.path), cookie_secure=False)
+        # 與 backend/main.py 相同的路由註冊（main.py 的註冊會在載入時初始化正式資料庫，所以測試不 import 它）
+        self.app.include_router(dashboard_router, prefix="/api")
+        self.app.include_router(forwarding_router, prefix="/api")
+        self.app.dependency_overrides[get_mailer] = lambda: self.mailer
+        self.app.dependency_overrides[get_today] = lambda: date(2026, 12, 7)
+        self.client = TestClient(self.app)
 
     def tearDown(self) -> None:
-        app.state.db_path = self._old_db_path
-        app.dependency_overrides.clear()
+        self.app.dependency_overrides.clear()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def as_user(self, user_id: int) -> None:
-        app.dependency_overrides[current_user_id] = lambda: user_id
+        self.app.dependency_overrides[current_user_id] = lambda: user_id
 
     def forward_body(self, recipients, subject="主旨", include_attachment=False) -> dict:
         return {
@@ -55,7 +59,7 @@ class RouteTests(unittest.TestCase):
 
     # ---- 登入 ----
     def test_unauthenticated_is_401(self):
-        app.dependency_overrides.pop(current_user_id, None)
+        self.app.dependency_overrides.pop(current_user_id, None)
         self.assertEqual(self.client.get("/api/dashboard/cards").status_code, 401)
         self.assertEqual(self.client.post("/api/resumes/3/forwards", json=self.forward_body([4])).status_code, 401)
 
