@@ -8,7 +8,7 @@ from backend.core.access_log import log_access
 from backend.core.errors import ApiError
 from backend.features.jobs.normalize import normalize_title
 
-SOURCES = ("A 人力銀行", "B 人力銀行", "C 打工平台", "D 人才網", "內推", "自行投遞")
+SOURCES = ("104", "111", "小雞上工", "內推", "自行投遞", "其他（待確認）")
 MAX_TITLE = 50
 MAX_PLATFORM_TITLE = 100
 

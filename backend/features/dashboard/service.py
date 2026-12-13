@@ -1,9 +1,11 @@
 """首頁統計（US-14）與週報統計（US-15）的查詢。
 
 規則（依已確認的決定）：
-- 「收到的履歷」不含非應徵信與重複投遞（duplicate_of 有值者）。去重規則尚未由收信同學定義，目前只讀欄位。
-- 即時卡片只計「未封存」的履歷。
-- 漏斗以「所選期間收到的履歷」為同一批，封存與否都照算；只看每筆曾經到達的最高階段。
+- 「收到的履歷」只計應徵（origin = 應徵，轉介新增的履歷不算），且不含結案原因為「非應徵信」者。
+- 即時卡片只計「未結案」的履歷。
+- 漏斗以「所選期間收到的履歷」為同一批，結案與否都照算。
+- 改版後（migration 0010–0015）：封存改為結案；轉寄已移除；「已轉寄主管」「面試中」等舊狀態不存在。
+  漏斗與週報的定義需由阿圭依新流程重新確認（見 docs 待確認事項）；此處只讓查詢可以執行。
 - 管理員看全部（含未分類）；招募專員只看自己負責職缺。用人主管不能看統計。
 - 所有時間用台北時間。資料庫結構不變，只做查詢。
 """
@@ -20,12 +22,12 @@ from ..common.errors import AppError, Forbidden, InvalidInput
 TAIPEI = timezone(timedelta(hours=8))
 MAX_PERIOD_DAYS = 366  # 「最長一年」
 
-# 收到的履歷：排除重複投遞與非應徵信（封存與否都算）
-RECEIVED_BASE = "r.duplicate_of IS NULL AND COALESCE(r.archive_reason, '') <> '非應徵信'"
-# 即時卡片：未封存、非重複
-LIVE_BASE = "r.archived_at IS NULL AND r.duplicate_of IS NULL"
-# 履歷狀態（與 schema.sql 的 CHECK 一致），統計時依此順序列出
-STATUSES = ("待篩選", "已轉寄主管", "面試中", "未錄取", "已錄取")
+# 收到的履歷：只計應徵（轉介新增的履歷不算），排除結案原因為非應徵信者（結案與否都算）
+RECEIVED_BASE = "r.origin = '應徵' AND COALESCE(r.close_reason, '') <> '非應徵信'"
+# 即時卡片：未結案
+LIVE_BASE = "r.closed_at IS NULL"
+# 統計用的結果列表，依流程順序列出：先配對結果，再流程階段
+STATUSES = ("待確認", "不符合", "待聯繫", "已聯繫", "已安排面試", "錄取", "非錄取")
 
 
 # 統計錯誤統一用 AppError 的子類（可帶 HTTP 狀態碼）；保留舊名稱方便測試與既有程式
@@ -112,10 +114,10 @@ def cards(conn: sqlite3.Connection, user_id: int, today: date) -> dict:
     today_lo = f"{today.isoformat()} 00:00:00"
     today_hi = f"{(today + timedelta(days=1)).isoformat()} 00:00:00"
     return {
-        "pending": count("r.status = '待篩選'", ()),
+        "pending": count("r.match_result = '待確認'", ()),
         "today_new": count("r.received_at >= ? AND r.received_at < ?", (today_lo, today_hi)),
         "parse_failed": count("r.parse_failed = 1", ()),
-        "waiting_result": count("r.status = '已轉寄主管'", ()),
+        "waiting_result": count("r.match_result = '符合' AND r.stage = '待聯繫'", ()),
     }
 
 
@@ -173,28 +175,26 @@ def _summary(
             AND r.received_at >= ? AND r.received_at < ?""",
         sp + jp + (period.lo, period.hi),
     ).fetchone()[0]
-    # 成功轉寄履歷數：依履歷去重，計算期間內成功寄出的
-    forwarded = conn.execute(
-        f"""SELECT COUNT(DISTINCT f.resume_id) FROM forwards f
-            JOIN resumes r ON r.id = f.resume_id
-            WHERE f.result = '成功' AND f.sent_at >= ? AND f.sent_at < ?
-              AND {where}""",
-        (period.lo, period.hi) + sp + jp,
+    # 符合履歷數（目前配對結果為符合；轉寄已移除，原「成功轉寄」指標改為此）
+    matched = conn.execute(
+        f"""SELECT COUNT(*) FROM resumes r WHERE {where} AND r.match_result = '符合'
+            AND r.received_at >= ? AND r.received_at < ?""",
+        sp + jp + (period.lo, period.hi),
     ).fetchone()[0]
-    archived = conn.execute(
-        f"""SELECT COUNT(*) FROM resumes r WHERE {where} AND r.archived_at IS NOT NULL
-            AND r.archived_at >= ? AND r.archived_at < ?""",
+    closed = conn.execute(
+        f"""SELECT COUNT(*) FROM resumes r WHERE {where} AND r.closed_at IS NOT NULL
+            AND r.closed_at >= ? AND r.closed_at < ?""",
         sp + jp + (period.lo, period.hi),
     ).fetchone()[0]
     return {
         "received": received,
         "parse_failed": parse_failed,
-        "forwarded": forwarded,
-        "archived": archived,
+        "matched": matched,
+        "closed": closed,
     }
 
 
-def _archive_reasons(
+def _close_reasons(
     conn: sqlite3.Connection,
     user_id: int,
     period: Period,
@@ -203,10 +203,10 @@ def _archive_reasons(
     scope, sp = _scope(conn, user_id)
     jobs_sql, jp = _job_filter(job_ids)
     rows = conn.execute(
-        f"""SELECT r.archive_reason AS label, COUNT(*) AS n FROM resumes r
+        f"""SELECT r.close_reason AS label, COUNT(*) AS n FROM resumes r
             WHERE {RECEIVED_BASE}{scope}{jobs_sql}
-              AND r.archived_at IS NOT NULL AND r.archived_at >= ? AND r.archived_at < ?
-            GROUP BY r.archive_reason ORDER BY n DESC""",
+              AND r.closed_at IS NOT NULL AND r.closed_at >= ? AND r.closed_at < ?
+            GROUP BY r.close_reason ORDER BY n DESC""",
         sp + jp + (period.lo, period.hi),
     ).fetchall()
     return [{"label": r["label"], "count": r["n"]} for r in rows]
@@ -218,18 +218,18 @@ def _status_counts(
     period: Period,
     job_ids: Optional[Sequence[int]],
 ) -> list[dict]:
-    """各狀態人數：期間內收到的履歷，依「目前」狀態分組。"""
+    """各結果人數：期間內收到的履歷，依「目前」的配對結果或流程階段分組。"""
     scope, sp = _scope(conn, user_id)
     jobs_sql, jp = _job_filter(job_ids)
     rows = conn.execute(
-        f"""SELECT r.status AS label, COUNT(*) AS n FROM resumes r
+        f"""SELECT COALESCE(r.stage, r.match_result) AS label, COUNT(*) AS n FROM resumes r
             WHERE {RECEIVED_BASE}{scope}{jobs_sql}
               AND r.received_at >= ? AND r.received_at < ?
-            GROUP BY r.status""",
+            GROUP BY COALESCE(r.stage, r.match_result)""",
         sp + jp + (period.lo, period.hi),
     ).fetchall()
     counts = {r["label"]: r["n"] for r in rows}
-    # 五個狀態一律列出，沒有資料的補 0（規格要求）
+    # 所有結果一律列出，沒有資料的補 0
     return [{"label": s, "count": counts.get(s, 0)} for s in STATUSES]
 
 
@@ -249,16 +249,17 @@ def funnel(
     cohort_params = sp + jp + (period.lo, period.hi)
     rows = conn.execute(
         f"""SELECT r.job_id AS job_id, COUNT(*) AS received,
-              SUM(EXISTS (SELECT 1 FROM forwards f
-                          WHERE f.resume_id = r.id AND f.result = '成功' AND f.sent_at < ?)) AS forwarded,
+              SUM(r.match_result = '符合') AS matched,
               SUM(EXISTS (SELECT 1 FROM status_history h
-                          WHERE h.resume_id = r.id AND h.new_status = '面試中' AND h.changed_at < ?)) AS interview,
+                          WHERE h.resume_id = r.id AND h.event = '流程變更' AND h.new_value = '已安排面試'
+                            AND h.changed_at < ?)) AS interview,
               SUM(EXISTS (SELECT 1 FROM status_history h
-                          WHERE h.resume_id = r.id AND h.new_status = '已錄取' AND h.changed_at < ?)) AS hired
+                          WHERE h.resume_id = r.id AND h.event = '流程變更' AND h.new_value = '錄取'
+                            AND h.changed_at < ?)) AS hired
             FROM resumes r
             WHERE {cohort_where}
             GROUP BY r.job_id""",
-        (period.hi, period.hi, period.hi) + cohort_params,
+        (period.hi, period.hi) + cohort_params,
     ).fetchall()
 
     titles = {
@@ -266,11 +267,11 @@ def funnel(
         for r in conn.execute("SELECT id, title FROM jobs").fetchall()
     }
     by_job = []
-    totals = {"received": 0, "forwarded": 0, "interview": 0, "hired": 0}
+    totals = {"received": 0, "matched": 0, "interview": 0, "hired": 0}
     for r in rows:
         counts = {
             "received": r["received"],
-            "forwarded": r["forwarded"] or 0,
+            "matched": r["matched"] or 0,
             "interview": r["interview"] or 0,
             "hired": r["hired"] or 0,
         }
@@ -290,8 +291,8 @@ def funnel(
 
 def _stage_rates(c: dict) -> dict:
     return {
-        "forwarded": _rate(c["forwarded"], c["received"]),
-        "interview": _rate(c["interview"], c["forwarded"]),
+        "matched": _rate(c["matched"], c["received"]),
+        "interview": _rate(c["interview"], c["matched"]),
         "hired": _rate(c["hired"], c["interview"]),
     }
 
@@ -320,7 +321,7 @@ def report(
         "previous_period": {"start": prev.start.isoformat(), "end": prev.end.isoformat()},
         "summary": _summary(conn, user_id, period, job_ids),
         "previous_summary": _summary(conn, user_id, prev, job_ids),
-        "archive_reasons": _archive_reasons(conn, user_id, period, job_ids),
+        "close_reasons": _close_reasons(conn, user_id, period, job_ids),
         "status_counts": _status_counts(conn, user_id, period, job_ids),
         "funnel": funnel(conn, user_id, period, job_ids),
         "previous_funnel": funnel(conn, user_id, prev, job_ids),

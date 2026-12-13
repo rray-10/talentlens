@@ -26,14 +26,14 @@ export interface LabelCount {
 
 /** 轉換率；分母為 0 時為 null，畫面顯示「—」 */
 export interface StageRates {
-  forwarded: number | null;
+  matched: number | null;
   interview: number | null;
   hired: number | null;
 }
 
 export interface FunnelCounts {
   received: number;
-  forwarded: number;
+  matched: number;
   interview: number;
   hired: number;
 }
@@ -51,7 +51,7 @@ export interface FunnelTotal extends FunnelCounts {
 export interface WeeklyReport {
   period: Period;
   previous_period: Period;
-  archive_reasons: LabelCount[];
+  close_reasons: LabelCount[];
   status_counts: LabelCount[];
   funnel: {
     total: FunnelTotal;

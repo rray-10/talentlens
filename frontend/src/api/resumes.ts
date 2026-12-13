@@ -1,5 +1,11 @@
 // 履歷 API 的請求函式與型別（P03 履歷列表、P04 履歷詳情）
 import type { ArchiveReason, ResumeStatus, SourceChannel } from '../lib/constants';
+
+/** 配對結果（與資料庫 CHECK 一致） */
+export type MatchResult = '待確認' | '符合' | '不符合';
+/** 流程階段（只有符合者有階段；錄取、非錄取會結案） */
+export type ResumeStage = '待聯繫' | '已聯繫' | '已安排面試' | '錄取' | '非錄取';
+export type ResumeOrigin = '應徵' | '轉介';
 import { apiRequest } from './client';
 
 /** 列表一列。解析不到的欄位為 null（畫面顯示「未解析」） */
@@ -165,11 +171,15 @@ export interface ResumeDetailFields {
   job_id: number | null;
   job_title: string;
   recruiter: string | null;
-  status: ResumeStatus;
+  match_result: MatchResult;
+  stage: ResumeStage | null;
+  origin: ResumeOrigin;
+  referred_from_id: number | null;
+  closed_at: string | null;
+  close_reason: string | null;
   completeness: '完整' | '部分' | null;
   parse_failed: boolean;
   needs_manual_fill: boolean;
-  duplicate_of: number | null;
   received_at: string;
   source: SourceChannel | null;
   platform_title: string | null;
@@ -199,8 +209,6 @@ export interface ResumeDetailFields {
   links: string | null;
   cover_letter: string | null;
   autobiography: string | null;
-  archived_at: string | null;
-  archive_reason: string | null;
 }
 
 export interface WorkExperience {
@@ -242,14 +250,67 @@ export interface ResumeAttachment {
 }
 
 export interface StatusHistoryEntry {
-  event: '建立' | '狀態變更' | '封存' | '還原';
+  event: '建立' | '流程變更' | '配對判定' | '人工審核' | '結案' | '還原' | '指派' | '聯繫求職者' | '轉介';
+  source: '手動' | '批次' | '系統';
   /** null = 系統 */
   operator: string | null;
-  old_status: ResumeStatus | null;
-  new_status: ResumeStatus;
-  /** 封存、還原時為封存原因 */
+  old_value: string | null;
+  new_value: string | null;
   note: string | null;
   changed_at: string;
+}
+
+/** 條件判定（含引用的履歷段落） */
+export interface MatchResultItem {
+  type: '必要' | '加分';
+  kind: string;
+  condition: string;
+  verdict: '符合' | '不符合' | '待確認';
+  reason: string;
+  evidence: string | null;
+  is_manual: boolean;
+  reviewed_at: string | null;
+}
+
+export interface ReminderItem {
+  kind: '通勤' | '到職日' | '期望薪資' | '薪資單位不同' | '年資不一致';
+  detail: string;
+  evidence: string | null;
+}
+
+export interface DeliveryItem {
+  id: number;
+  email_id: number;
+  platform: SourceChannel;
+  applied_at: string | null;
+  received_at: string;
+  is_latest: boolean;
+}
+
+export interface ReferralContact {
+  channel: '電話' | 'Email' | '其他';
+  contacted_at: string;
+  result: '求職者同意' | '求職者婉拒' | '未回覆';
+  note: string | null;
+  contacted_by: string;
+}
+
+export interface ReferralItem {
+  id: number;
+  target_job: string;
+  status: '未回覆' | '求職者婉拒' | '求職者同意';
+  converted_resume_id: number | null;
+  converted_at: string | null;
+  /** 只有人資看得到聯繫紀錄 */
+  contacts: ReferralContact[];
+}
+
+export interface ReferredFrom {
+  id: number;
+  accessible: boolean;
+  job_title: string | null;
+  match_result: MatchResult | null;
+  close_reason: string | null;
 }
 
 export interface ForwardEntry {
@@ -269,21 +330,28 @@ export interface ResumeNote {
 
 export interface ResumeDetail {
   resume: ResumeDetailFields;
-  /** 重複投遞的前一筆，目前使用者是否有權查看（沒有權限時只顯示文字，不給連結） */
-  duplicate_accessible: boolean;
+  /** 轉介來的履歷：原履歷；無權查看時 accessible 為 false，不給連結 */
+  referred_from: ReferredFrom | null;
   work_experiences: WorkExperience[];
   skills: string[];
   languages: LanguageSkill[];
+  match_results: MatchResultItem[];
+  reminders: ReminderItem[];
+  /** 投遞版本，依投遞時間新到舊；is_latest 為最終版 */
+  deliveries: DeliveryItem[];
   /** 第一封為原始應徵信，其後為追問信 */
   emails: ResumeEmail[];
   attachments: ResumeAttachment[];
   status_history: StatusHistoryEntry[];
-  forwards: ForwardEntry[];
+  referrals: ReferralItem[];
   /** 用人主管為 null（備註整塊不顯示） */
   notes: ResumeNote[] | null;
   can_edit: boolean;
-  /** 手動可選的下一個狀態；已封存、結案或無權限時為空陣列 */
-  next_statuses: ResumeStatus[];
+  closed: boolean;
+  /** 目前可以改成的流程階段（結案、不符合、待確認時為空） */
+  allowed_stages: ResumeStage[];
+  can_close: boolean;
+  can_restore: boolean;
 }
 
 /** 詳情（同時標為已讀）。無權 403、不存在 404，皆拋出 ApiError */
@@ -311,4 +379,36 @@ export function addResumeNote(id: number, content: string): Promise<ResumeNote> 
 /** 附件網址（需登入的下載 API，不是公開網址）；PDF 預設 inline 供 iframe 預覽 */
 export function attachmentUrl(resumeId: number, attachmentId: number, download = false): string {
   return `/api/resumes/${resumeId}/attachments/${attachmentId}${download ? '?download=true' : ''}`;
+}
+
+/** 流程、結案、還原、人工審核共用的回傳（變更後的配對結果與流程） */
+export interface FlowResult {
+  id: number;
+  match_result: MatchResult;
+  stage: ResumeStage | null;
+  closed: boolean;
+  close_reason: string | null;
+}
+
+export const MANUAL_CLOSE_REASONS = ['不符資格', '非錄取', '未回覆', '求職者婉拒', '非應徵信', '其他'] as const;
+export type ManualCloseReason = (typeof MANUAL_CLOSE_REASONS)[number];
+
+/** 變更流程階段。往回移動需要 note；錄取、非錄取會同時結案 */
+export function changeResumeStage(id: number, stage: ResumeStage, note: string | null): Promise<FlowResult> {
+  return apiRequest(`/resumes/${id}/stage`, { method: 'POST', body: { stage, note } });
+}
+
+/** 結案（獨立旗標，不改配對結果與流程階段） */
+export function closeResume(id: number, reason: ManualCloseReason, note: string | null): Promise<FlowResult> {
+  return apiRequest(`/resumes/${id}/close`, { method: 'POST', body: { reason, note } });
+}
+
+/** 還原：回到結案前的配對結果與流程階段 */
+export function restoreResumeFlow(id: number): Promise<FlowResult> {
+  return apiRequest(`/resumes/${id}/restore`, { method: 'POST' });
+}
+
+/** 人工審核：待確認 → 符合（進入待聯繫）或不符合。理由必填 */
+export function reviewResumeMatch(id: number, verdict: '符合' | '不符合', reason: string): Promise<FlowResult> {
+  return apiRequest(`/resumes/${id}/match-review`, { method: 'POST', body: { verdict, reason } });
 }

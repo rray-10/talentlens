@@ -65,7 +65,7 @@ def add_resume(conn: sqlite3.Connection) -> ResumeFactory:
             "received_at": f"2026-12-01 {n % 24:02d}:00:00",
             "name": f"應徵者{n}",
             "email": f"user{n}@example.com",
-            "source": "A 人力銀行",
+            "source": "104",
             **fields,
         }
         cols = ", ".join(row)
