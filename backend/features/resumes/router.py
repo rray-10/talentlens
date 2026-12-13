@@ -1,9 +1,10 @@
 # 履歷 API（P03 履歷列表、P04 履歷詳情）
 from __future__ import annotations
 
+import calendar
 from contextlib import closing
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -13,11 +14,11 @@ from pydantic import BaseModel, Field
 from backend import db
 from backend.core.access_log import log_access
 
-from . import detail, repo
-from . import permanent
-from .archive import ARCHIVE_REASONS, archive_resume, restore_resume
+from . import detail, flow, repo
+from .flow import FlowError
+
+TAIPEI = timezone(timedelta(hours=8))
 from .current_user import CurrentUser, get_current_user
-from .status import StatusChangeError, change_status, manual_next_statuses
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
 
@@ -89,7 +90,9 @@ def list_query(
     q: Annotated[str | None, Query(max_length=100)] = None,
     job: str | None = None,
     source: str | None = None,
-    status: str | None = None,
+    match_result: str | None = None,
+    stage: str | None = None,
+    closed: str = "open",
     received_from: str | None = None,
     received_to: str | None = None,
     exp_min: Annotated[int | None, Query(ge=0, le=50)] = None,
@@ -102,8 +105,12 @@ def list_query(
     keyword = q.strip() if q else None
     if source and source not in repo.SOURCES:
         raise _bad_request("INVALID_SOURCE", "來源管道不正確")
-    if status and status not in repo.STATUSES:
-        raise _bad_request("INVALID_STATUS", "狀態不正確")
+    if match_result and match_result not in repo.MATCH_RESULTS:
+        raise _bad_request("INVALID_MATCH_RESULT", "配對結果不正確")
+    if stage and stage not in repo.STAGES:
+        raise _bad_request("INVALID_STAGE", "流程階段不正確")
+    if closed not in repo.CLOSED_MODES:
+        raise _bad_request("INVALID_CLOSED", "結案篩選不正確")
     if sort not in repo.SORT_COLUMNS:
         raise _bad_request("INVALID_SORT", "排序欄位不正確")
     if order not in ("asc", "desc"):
@@ -120,14 +127,27 @@ def list_query(
         q=keyword or None,
         job=_parse_job(job),
         source=source or None,
-        status=status or None,
+        match_result=match_result or None,
+        stage=stage or None,
+        closed=closed,
         received_from=date_from,
         received_to=date_to,
+        since=_default_since(),
         exp_min=exp_min,
         exp_max=exp_max,
         parse_failed=parse_failed,
     )
     return ListQuery(filters=filters, sort=sort, order=order)
+
+
+def _default_since() -> str:
+    """預設只顯示近三個月的投遞（台北時間，同一日的三個月前）；超過的需要調整收信日期範圍。"""
+    today = datetime.now(TAIPEI).date()
+    month = today.month - 3
+    year = today.year + (month - 1) // 12
+    month = (month - 1) % 12 + 1
+    day = min(today.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day).isoformat()
 
 
 @router.get("")
@@ -136,7 +156,7 @@ def list_resumes(
     query: Annotated[ListQuery, Depends(list_query)],
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> dict[str, object]:
-    """履歷列表（未封存）。資料範圍依角色由後端過濾；每頁 20 筆。
+    """履歷列表（預設只列未結案、近三個月）。資料範圍依角色由後端過濾；每頁 20 筆。
 
     網址參數與前端 P03 的 query string 同名，首頁卡片與上一份／下一份都沿用同一組參數。
     """
@@ -158,15 +178,17 @@ def list_archived(
     query: Annotated[ListQuery, Depends(list_query)],
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> dict[str, object]:
-    """P05 已封存履歷列表。資料範圍與 P03 相同；用人主管 403。status 為封存前的狀態。
+    """已結案履歷列表（取代原 P05 已封存頁；只列 closed_at 有值者，不套用近三個月的預設範圍）。
+    資料範圍與 P03 相同；用人主管 403。
 
     注意：此路由要寫在 /{resume_id} 之前，否則會被當成履歷 id。
     """
     if user.role not in ("admin", "recruiter"):
         raise _forbidden()
+    filters = replace(query.filters, closed="only", since=None)
     with closing(db.get_conn()) as conn:
         result = repo.list_resumes(
-            conn, user, query.filters, sort=query.sort, order=query.order, page=page, archived=True
+            conn, user, filters, sort=query.sort, order=query.order, page=page
         )
     return {
         "items": result.items,
@@ -176,100 +198,71 @@ def list_archived(
     }
 
 
-class StatusChangeBody(BaseModel):
-    status: str
+class StageBody(BaseModel):
+    stage: str
+    note: str | None = Field(default=None, max_length=500)
 
 
-class BatchStatusBody(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=100)
-    status: str
-
-
-@router.patch("/{resume_id}/status")
-def update_status(
-    resume_id: int,
-    body: StatusChangeBody,
-    user: Annotated[CurrentUser, Depends(get_current_user)],
-) -> dict[str, object]:
-    """HR 手動變更狀態（P04 下拉）。不合法回 400；已封存或同時被改回 409；manager 與範圍外回 403。"""
-    _require_editor(user)
-    with closing(db.get_conn()) as conn:
-        _check_access(conn, user, resume_id)
-        try:
-            new_status = change_status(conn, resume_id, body.status, operator_id=user.id)
-        except StatusChangeError as err:
-            conn.rollback()
-            raise HTTPException(
-                status_code=err.http_status, detail={"code": err.code, "message": err.message}
-            ) from None
-        conn.commit()
-    return {"id": resume_id, "status": new_status, "next_statuses": manual_next_statuses(new_status)}
-
-
-@router.post("/batch-status")
-def batch_update_status(
-    body: BatchStatusBody,
-    user: Annotated[CurrentUser, Depends(get_current_user)],
-) -> dict[str, object]:
-    """P03 批次變更狀態。逐筆處理，部分失敗不影響其他筆；回傳成功的 id 與失敗原因。"""
-    _require_editor(user)
-    succeeded: list[int] = []
-    failed: list[dict[str, object]] = []
-    with closing(db.get_conn()) as conn:
-        for resume_id in dict.fromkeys(body.ids):  # 去除重複、保留順序
-            access = repo.resume_access(conn, user, resume_id)
-            if access != "ok":
-                # 不區分「不存在」與「無權限」，避免透露別人職缺的履歷編號
-                failed.append({"id": resume_id, "code": "NOT_FOUND", "message": "找不到這份履歷或沒有權限"})
-                continue
-            try:
-                change_status(conn, resume_id, body.status, operator_id=user.id)
-                succeeded.append(resume_id)
-            except StatusChangeError as err:
-                failed.append({"id": resume_id, "code": err.code, "message": err.message})
-        conn.commit()
-    return {"succeeded": succeeded, "failed": failed}
-
-
-# ---------- 封存與還原（欣芮，US-12、US-13）----------
-
-
-class ArchiveBody(BaseModel):
+class CloseBody(BaseModel):
     reason: str
+    note: str | None = Field(default=None, max_length=500)
 
 
-class BatchArchiveBody(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=100)
-    reason: str
+class MatchReviewBody(BaseModel):
+    verdict: str
+    reason: str = Field(max_length=500)
 
 
 def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-def _state_error(err: StatusChangeError) -> HTTPException:
+def _flow_error(err: FlowError) -> HTTPException:
     return HTTPException(status_code=err.http_status, detail={"code": err.code, "message": err.message})
 
 
-@router.post("/{resume_id}/archive")
-def archive_one(
+@router.post("/{resume_id}/stage")
+def change_stage(
     resume_id: int,
-    body: ArchiveBody,
+    body: StageBody,
     request: Request,
     user: Annotated[CurrentUser, Depends(get_current_user)],
 ) -> dict[str, object]:
-    """封存（P04）。原因必填；已封存回 409；用人主管與範圍外回 403。"""
+    """變更流程階段。往回移動需要備註；錄取、非錄取同時結案。已結案回 409（需先還原）。"""
     _require_editor(user)
     with closing(db.get_conn()) as conn:
         _check_access(conn, user, resume_id)
         try:
-            archive_resume(conn, resume_id, body.reason, operator_id=user.id)
-        except StatusChangeError as err:
+            result = flow.change_stage(conn, resume_id, body.stage, operator_id=user.id, note=body.note)
+        except FlowError as err:
             conn.rollback()
-            raise _state_error(err) from None
-        log_access(conn, "archive", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+            raise _flow_error(err) from None
+        log_access(conn, "stage_change", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        if result["closed"]:
+            log_access(conn, "close", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
         conn.commit()
-    return {"id": resume_id, "archived": True}
+    return result
+
+
+@router.post("/{resume_id}/close")
+def close(
+    resume_id: int,
+    body: CloseBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """結案（獨立旗標）：保存結案前的配對結果與流程階段，不改變兩者。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            result = flow.close_resume(conn, resume_id, body.reason, operator_id=user.id, note=body.note)
+        except FlowError as err:
+            conn.rollback()
+            raise _flow_error(err) from None
+        log_access(conn, "close", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        conn.commit()
+    return result
 
 
 @router.post("/{resume_id}/restore")
@@ -278,74 +271,39 @@ def restore(
     request: Request,
     user: Annotated[CurrentUser, Depends(get_current_user)],
 ) -> dict[str, object]:
-    """還原（P04、P05）。狀態回到封存前；未封存回 409；用人主管與範圍外回 403。"""
+    """還原：回到結案前的配對結果與流程階段。未結案回 409。"""
     _require_editor(user)
     with closing(db.get_conn()) as conn:
         _check_access(conn, user, resume_id)
         try:
-            restore_resume(conn, resume_id, operator_id=user.id)
-        except StatusChangeError as err:
+            result = flow.restore_resume(conn, resume_id, operator_id=user.id)
+        except FlowError as err:
             conn.rollback()
-            raise _state_error(err) from None
+            raise _flow_error(err) from None
         log_access(conn, "restore", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
         conn.commit()
-    return {"id": resume_id, "archived": False}
+    return result
 
 
-@router.post("/{resume_id}/permanent-delete")
-def permanent_delete(
+@router.post("/{resume_id}/match-review")
+def match_review(
     resume_id: int,
+    body: MatchReviewBody,
     request: Request,
     user: Annotated[CurrentUser, Depends(get_current_user)],
 ) -> dict[str, object]:
-    """永久刪除（P05，僅系統管理員）。須先封存；刪除資料列與 .eml、附件檔案，並寫入存取紀錄。"""
-    if user.role != "admin":
-        raise _forbidden()
+    """人工審核：只用於待確認的履歷；理由必填；寫入判定紀錄並標示人工審核。"""
+    _require_editor(user)
     with closing(db.get_conn()) as conn:
         _check_access(conn, user, resume_id)
         try:
-            paths = permanent.delete_resume(conn, resume_id, operator_id=user.id)
-        except StatusChangeError as err:
+            result = flow.review_match(conn, resume_id, body.verdict, body.reason, operator_id=user.id)
+        except FlowError as err:
             conn.rollback()
-            raise _state_error(err) from None
-        log_access(
-            conn, "permanent_delete", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request)
-        )
+            raise _flow_error(err) from None
+        log_access(conn, "match_review", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
         conn.commit()
-    files_failed = permanent.remove_files(paths)
-    return {"id": resume_id, "deleted": True, "files_failed": files_failed}
-
-
-@router.post("/batch-archive")
-def batch_archive(
-    body: BatchArchiveBody,
-    request: Request,
-    user: Annotated[CurrentUser, Depends(get_current_user)],
-) -> dict[str, object]:
-    """批次封存（P03）。逐筆處理，部分失敗不影響其他筆；回傳成功的 id 與失敗原因。"""
-    _require_editor(user)
-    if body.reason not in ARCHIVE_REASONS:
-        raise _bad_request("INVALID_REASON", "封存原因不正確")
-    succeeded: list[int] = []
-    failed: list[dict[str, object]] = []
-    ip = _client_ip(request)
-    with closing(db.get_conn()) as conn:
-        for resume_id in dict.fromkeys(body.ids):
-            if repo.resume_access(conn, user, resume_id) != "ok":
-                failed.append({"id": resume_id, "code": "NOT_FOUND", "message": "找不到這份履歷或沒有權限"})
-                continue
-            try:
-                archive_resume(conn, resume_id, body.reason, operator_id=user.id)
-            except StatusChangeError as err:
-                failed.append({"id": resume_id, "code": err.code, "message": err.message})
-                continue
-            log_access(conn, "archive", user_id=user.id, target_type="resume", target_id=resume_id, ip=ip)
-            succeeded.append(resume_id)
-        conn.commit()
-    return {"succeeded": succeeded, "failed": failed}
-
-
-# ---------- P04 履歷詳情 ----------
+    return result
 
 
 @router.get("/{resume_id}")

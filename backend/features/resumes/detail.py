@@ -10,23 +10,41 @@ from backend import db
 
 from .current_user import CurrentUser
 from .repo import _to_iso, resume_access
-from .status import manual_next_statuses
+
+# 流程階段（與 migration 0011 的 CHECK 一致）：三個開放階段可任意往返；錄取、非錄取會結案
+OPEN_STAGES = ("待聯繫", "已聯繫", "已安排面試")
+TERMINAL_STAGES = ("錄取", "非錄取")
 
 NOTE_MAX_LENGTH = 500
 
 # 詳情回傳的履歷欄位（不含性別、年齡、國籍等不得顯示的個資，見 CLAUDE.md 規則 5）
 RESUME_FIELDS = (
-    "id", "job_id", "status", "completeness", "parse_failed", "needs_manual_fill", "duplicate_of",
+    "id", "job_id", "origin", "referred_from_id",
+    "match_result", "stage", "closed_at", "close_reason", "pre_close_match_result", "pre_close_stage",
+    "completeness", "parse_failed", "needs_manual_fill",
     "received_at", "source", "platform_title", "applied_at", "platform_code", "referrer",
     "name", "english_name", "email", "phone", "residence", "employment_status",
     "work_type", "expected_salary", "available_date", "desired_location", "available_shifts", "contact_time",
     "school", "major", "degree", "graduation_year", "other_education",
-    "experience_range", "certificates", "driving_license", "links",
+    "experience_range", "experience_min_years", "certificates", "driving_license", "links",
     "cover_letter", "autobiography",
-    "archived_at", "archive_reason",
 )
-TIME_FIELDS = ("received_at", "applied_at", "archived_at")
+TIME_FIELDS = ("received_at", "applied_at", "closed_at")
 BOOL_FIELDS = ("parse_failed", "needs_manual_fill")
+
+
+def allowed_next_stages(stage: str | None, match_result: str, closed: bool) -> list[str]:
+    """這份履歷可以改成的流程階段（與資料庫的流程守門一致；結案中不可改）。
+
+    - 不符合或待確認：不進入流程，回傳空。
+    - 尚未進入流程（符合但無階段）：只能進入「待聯繫」。
+    - 三個開放階段之間可以往返（往回需要備註，由服務層檢查）；錄取、非錄取會同時結案。
+    """
+    if closed or match_result != "符合":
+        return []
+    if stage is None:
+        return ["待聯繫"]
+    return [s for s in OPEN_STAGES if s != stage] + list(TERMINAL_STAGES)
 
 
 def html_to_text(body_html: str) -> str:
@@ -53,21 +71,34 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
     editable = user.role in ("admin", "recruiter")
     r = conn.execute(
         f"SELECT {', '.join('r.' + f for f in RESUME_FIELDS)}, COALESCE(j.title, '待指派') AS job_title, "
-        "u.name AS recruiter FROM resumes r LEFT JOIN jobs j ON j.id = r.job_id "
+        "u.name AS recruiter, j.recruiter_id AS recruiter_id FROM resumes r LEFT JOIN jobs j ON j.id = r.job_id "
         "LEFT JOIN users u ON u.id = j.recruiter_id WHERE r.id = ?",
         (resume_id,),
     ).fetchone()
-    resume: dict[str, object] = {key: r[key] for key in r.keys()}
+    resume: dict[str, object] = {key: r[key] for key in r.keys() if key != "recruiter_id"}
     for key in TIME_FIELDS:
         resume[key] = _to_iso(r[key])
     for key in BOOL_FIELDS:
         resume[key] = bool(r[key])
-    archived = r["archived_at"] is not None
+    closed = r["closed_at"] is not None
 
-    duplicate_of = r["duplicate_of"]
-    duplicate_accessible = (
-        duplicate_of is not None and resume_access(conn, user, int(duplicate_of)) == "ok"
-    )
+    # 轉介來源：這份是轉介來的，可跳回原履歷（原履歷對這位使用者可見才提供連結）
+    referred_from = None
+    if r["referred_from_id"] is not None:
+        origin_id = int(r["referred_from_id"])
+        origin = conn.execute(
+            "SELECT r.id, r.name, r.match_result, r.close_reason, COALESCE(j.title, '待指派') AS job_title"
+            " FROM resumes r LEFT JOIN jobs j ON j.id = r.job_id WHERE r.id = ?",
+            (origin_id,),
+        ).fetchone()
+        accessible = origin is not None and resume_access(conn, user, origin_id) == "ok"
+        referred_from = {
+            "id": origin_id,
+            "accessible": accessible,
+            "job_title": origin["job_title"] if accessible else None,
+            "match_result": origin["match_result"] if accessible else None,
+            "close_reason": origin["close_reason"] if accessible else None,
+        }
 
     work = [
         dict(w)
@@ -90,6 +121,58 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         for row in conn.execute(
             "SELECT language, listening, speaking, reading, writing FROM resume_languages WHERE resume_id = ?",
             (resume_id,),
+        )
+    ]
+
+    # 條件判定（含引用的履歷段落）；尚未判定的條件不會有列
+    match_results = [
+        {
+            "type": m["type"],
+            "kind": m["kind"],
+            "condition": m["raw_text"],
+            "verdict": m["verdict"],
+            "reason": m["reason"],
+            "evidence": m["evidence"],
+            "is_manual": bool(m["is_manual"]),
+            "reviewed_at": _to_iso(m["reviewed_at"]),
+        }
+        for m in conn.execute(
+            "SELECT c.type, c.kind, c.raw_text, m.verdict, m.reason, m.evidence, m.is_manual, m.reviewed_at"
+            " FROM resume_match_results m JOIN job_conditions c ON c.id = m.condition_id"
+            " WHERE m.resume_id = ? ORDER BY c.type = '必要' DESC, c.id",
+            (resume_id,),
+        )
+    ]
+    reminders = [
+        {"kind": x["kind"], "detail": x["detail"], "evidence": x["evidence"]}
+        for x in conn.execute(
+            "SELECT kind, detail, evidence FROM resume_reminders WHERE resume_id = ? ORDER BY id", (resume_id,)
+        )
+    ]
+
+    # 投遞紀錄：最終版依投遞時間判定（無投遞時間者以收信時間代替）；其他版本只供比對
+    deliveries_raw = conn.execute(
+        "SELECT d.id, d.email_id, d.platform, d.applied_at, d.received_at"
+        " FROM resume_deliveries d WHERE d.resume_id = ?",
+        (resume_id,),
+    ).fetchall()
+    latest_id = max(
+        deliveries_raw,
+        key=lambda d: (d["applied_at"] or d["received_at"], d["id"]),
+        default=None,
+    )
+    latest_id = latest_id["id"] if latest_id is not None else None
+    deliveries = [
+        {
+            "id": d["id"],
+            "email_id": d["email_id"],
+            "platform": d["platform"],
+            "applied_at": _to_iso(d["applied_at"]),
+            "received_at": _to_iso(d["received_at"]),
+            "is_latest": d["id"] == latest_id,
+        }
+        for d in sorted(
+            deliveries_raw, key=lambda d: (d["applied_at"] or d["received_at"], d["id"]), reverse=True
         )
     ]
 
@@ -121,54 +204,78 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
     history = [
         {
             "event": h["event"],
+            "source": h["source"],
             "operator": h["operator"],  # None = 系統
-            "old_status": h["old_status"],
-            "new_status": h["new_status"],
+            "old_value": h["old_value"],
+            "new_value": h["new_value"],
             "note": h["note"],
             "changed_at": _to_iso(h["changed_at"]),
         }
         for h in conn.execute(
-            "SELECT h.event, u.name AS operator, h.old_status, h.new_status, h.note, h.changed_at"
+            "SELECT h.event, h.source, u.name AS operator, h.old_value, h.new_value, h.note, h.changed_at"
             " FROM status_history h LEFT JOIN users u ON u.id = h.operator_id"
             " WHERE h.resume_id = ? ORDER BY h.changed_at DESC, h.id DESC",
             (resume_id,),
         )
     ]
 
-    # 用人主管只看到轉寄給自己的列
-    forward_filter, forward_params = ("", []) if editable else (" AND f.recipient_id = ?", [user.id])
-    forwards = [
-        {
-            "sent_at": _to_iso(f["sent_at"]),
-            "recipient": f["recipient"],
-            "result": f["result"],
-            "error_message": f["error_message"],
-            "sender": f["sender"],
-        }
-        for f in conn.execute(
-            "SELECT f.sent_at, ru.name AS recipient, f.result, f.error_message, su.name AS sender"
-            " FROM forwards f JOIN users ru ON ru.id = f.recipient_id JOIN users su ON su.id = f.sender_id"
-            f" WHERE f.resume_id = ?{forward_filter} ORDER BY f.sent_at DESC, f.id DESC",
-            [resume_id, *forward_params],
+    # 轉介：這份履歷作為來源的轉介（聯繫紀錄僅人資可見）
+    referrals = []
+    for ref in conn.execute(
+        "SELECT f.id, f.status, f.converted_resume_id, f.converted_at, COALESCE(j.title, '未知') AS target_title"
+        " FROM referrals f JOIN jobs j ON j.id = f.target_job_id WHERE f.source_resume_id = ? ORDER BY f.id",
+        (resume_id,),
+    ):
+        contacts = []
+        if editable:
+            contacts = [
+                {
+                    "channel": c["channel"],
+                    "contacted_at": _to_iso(c["contacted_at"]),
+                    "result": c["result"],
+                    "note": c["note"],
+                    "contacted_by": c["contacted_by"],
+                }
+                for c in conn.execute(
+                    "SELECT c.channel, c.contacted_at, c.result, c.note, u.name AS contacted_by"
+                    " FROM referral_contacts c JOIN users u ON u.id = c.contacted_by"
+                    " WHERE c.referral_id = ? ORDER BY c.contacted_at DESC, c.id DESC",
+                    (ref["id"],),
+                )
+            ]
+        referrals.append(
+            {
+                "id": ref["id"],
+                "target_job": ref["target_title"],
+                "status": ref["status"],
+                "converted_resume_id": ref["converted_resume_id"],
+                "converted_at": _to_iso(ref["converted_at"]),
+                "contacts": contacts,
+            }
         )
-    ]
 
-    # 備註是 HR 內部紀錄：用人主管整塊不回傳（待確認事項 #5 的建議）
+    # 備註是 HR 內部紀錄：用人主管整塊不回傳
     notes = list_notes(conn, resume_id) if editable else None
 
     return {
         "resume": resume,
-        "duplicate_accessible": duplicate_accessible,
+        "referred_from": referred_from,
         "work_experiences": work,
         "skills": skills,
         "languages": languages,
+        "match_results": match_results,
+        "reminders": reminders,
+        "deliveries": deliveries,
         "emails": emails,
         "attachments": attachments,
         "status_history": history,
-        "forwards": forwards,
+        "referrals": referrals,
         "notes": notes,
         "can_edit": editable,
-        "next_statuses": manual_next_statuses(str(r["status"])) if editable and not archived else [],
+        "closed": closed,
+        "allowed_stages": allowed_next_stages(r["stage"], r["match_result"], closed) if editable else [],
+        "can_close": editable and not closed,
+        "can_restore": editable and closed,
     }
 
 

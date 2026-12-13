@@ -1,5 +1,5 @@
 // 週報統計：工具列（日期、職缺、清除、匯出 PDF）、四張摘要卡（與漏斗四階段一致）、
-// 置中漏斗、各職缺比較、封存原因與各狀態人數。區塊不另加外框，以標題與間距區隔。
+// 置中漏斗、各職缺比較、結案原因與各狀態人數。區塊不另加外框，以標題與間距區隔。
 import { Button, Card, Col, Input, Row, Select, Skeleton, Space, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Info } from 'lucide-react';
@@ -20,9 +20,9 @@ export interface WeeklyReportProps {
 }
 
 /** 摘要卡片與漏斗四階段一致 */
-const STAGE_CARDS: Array<{ key: keyof FunnelTotal & ('received' | 'forwarded' | 'interview' | 'hired'); label: string }> = [
+const STAGE_CARDS: Array<{ key: keyof FunnelTotal & ('received' | 'matched' | 'interview' | 'hired'); label: string }> = [
   { key: 'received', label: '收到履歷' },
-  { key: 'forwarded', label: '成功轉寄主管' },
+  { key: 'matched', label: '符合' },
   { key: 'interview', label: '面試中' },
   { key: 'hired', label: '已錄取' },
 ];
@@ -81,19 +81,19 @@ export function WeeklyReport(props: WeeklyReportProps) {
   const compareColumns: ColumnsType<FunnelRow> = [
     { title: '職缺', dataIndex: 'title', width: 220 },
     { title: '收到', dataIndex: 'received', width: 80, align: 'right', className: 'tl-num' },
-    { title: '成功轉寄', dataIndex: 'forwarded', width: 100, align: 'right', className: 'tl-num' },
+    { title: '符合', dataIndex: 'matched', width: 100, align: 'right', className: 'tl-num' },
     { title: '面試中', dataIndex: 'interview', width: 90, align: 'right', className: 'tl-num' },
     { title: '已錄取', dataIndex: 'hired', width: 90, align: 'right', className: 'tl-num' },
     {
-      title: <RateTitle label="轉寄率" note="成功轉寄 ÷ 收到履歷" />,
+      title: <RateTitle label="轉寄率" note="符合 ÷ 收到履歷" />,
       key: 'r1',
       width: 120,
       align: 'right',
       className: 'tl-num',
-      render: (_, row) => formatRate(row.rates.forwarded),
+      render: (_, row) => formatRate(row.rates.matched),
     },
     {
-      title: <RateTitle label="面試率" note="面試中 ÷ 成功轉寄" />,
+      title: <RateTitle label="面試率" note="面試中 ÷ 符合" />,
       key: 'r2',
       width: 120,
       align: 'right',
@@ -116,7 +116,7 @@ export function WeeklyReport(props: WeeklyReportProps) {
           job_id: -1,
           title: '總計',
           received: report.funnel.total.received,
-          forwarded: report.funnel.total.forwarded,
+          matched: report.funnel.total.matched,
           interview: report.funnel.total.interview,
           hired: report.funnel.total.hired,
           rates: report.funnel.total.rates,
@@ -225,7 +225,7 @@ export function WeeklyReport(props: WeeklyReportProps) {
 
             <Row gutter={[24, 24]}>
               <Col xs={24} xl={12}>
-                <LabelTable title="封存數（依原因）" head="封存原因" rows={report.archive_reasons} />
+                <LabelTable title="結案數（依原因）" head="結案原因" rows={report.close_reasons} />
               </Col>
               <Col xs={24} xl={12}>
                 <LabelTable title="各狀態人數" note={`（截至 ${report.generated_at}，目前狀態）`} head="狀態" rows={report.status_counts} />

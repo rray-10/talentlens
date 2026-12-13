@@ -16,6 +16,9 @@ ACTIONS = frozenset(
         "import_emails",
         "job_create", "job_update", "job_open", "job_close",
         "team_create", "team_update", "team_enable", "team_disable",
+        # 履歷流程（改版）
+        "stage_change", "batch_stage", "batch_close", "match_review", "close",
+        "referral_create", "referral_contact", "export_excel",
     }
 )
 

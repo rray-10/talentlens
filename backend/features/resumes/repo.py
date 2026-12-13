@@ -1,4 +1,9 @@
 # 履歷查詢（SQL 集中在這裡；資料表欄位改名時只需要改這個檔案）
+#
+# 改版後（migration 0010–0015）：
+#   - 配對結果 match_result（待確認、符合、不符合）與流程階段 stage 是兩個欄位。
+#   - 結案是獨立旗標 closed_at，不是狀態。P03 預設只列未結案；「包含已結案」與「僅已結案」用 closed 參數。
+#   - 預設只顯示近三個月的投遞（由 router 傳入 since）；有指定收信日期範圍時以範圍為準。
 from __future__ import annotations
 
 import math
@@ -11,11 +16,13 @@ from .current_user import CurrentUser, scope_condition
 
 PAGE_SIZE = 20
 
-STATUSES = ("待篩選", "已轉寄主管", "面試中", "已錄取", "未錄取")
-SOURCES = ("A 人力銀行", "B 人力銀行", "C 打工平台", "D 人才網", "內推", "自行投遞")
+MATCH_RESULTS = ("待確認", "符合", "不符合")
+STAGES = ("待聯繫", "已聯繫", "已安排面試", "錄取", "非錄取")
+SOURCES = ("104", "111", "小雞上工", "內推", "自行投遞", "其他（待確認）")
+CLOSED_MODES = ("open", "all", "only")  # open：只列未結案（預設）；all：包含已結案；only：只列已結案
 
 # 排序欄位（網址 sort 參數）→ SQL 運算式
-# 狀態依流程順序排，不依字面
+# 「結果」依流程順序排：待確認、不符合、待聯繫、已聯繫、已安排面試、錄取、非錄取，不依字面
 SORT_COLUMNS: dict[str, str] = {
     "received_at": "v.received_at",
     "name": "v.name",
@@ -23,8 +30,9 @@ SORT_COLUMNS: dict[str, str] = {
     "source": "v.source",
     "education": "v.school",
     "experience": "v.experience_min_years",
-    "status": "CASE v.status "
-    + " ".join(f"WHEN '{s}' THEN {i}" for i, s in enumerate(STATUSES))
+    "result": "CASE COALESCE(v.stage, v.match_result) "
+    "WHEN '待確認' THEN 0 WHEN '不符合' THEN 1 "
+    + " ".join(f"WHEN '{s}' THEN {i + 2}" for i, s in enumerate(STAGES))
     + " END",
     "recruiter": "v.recruiter",
 }
@@ -39,9 +47,12 @@ class ResumeListFilters:
     q: str | None = None
     job: int | str | None = None  # 職缺 id，或 UNCLASSIFIED
     source: str | None = None
-    status: str | None = None
+    match_result: str | None = None
+    stage: str | None = None
+    closed: str = "open"  # open／all／only，見 CLOSED_MODES
     received_from: str | None = None  # YYYY-MM-DD
     received_to: str | None = None  # YYYY-MM-DD，含當天
+    since: str | None = None  # 預設下界（近三個月）；只在沒有指定收信日期時使用
     exp_min: int | None = None
     exp_max: int | None = None
     parse_failed: bool = False
@@ -70,6 +81,11 @@ def _where(user: CurrentUser, f: ResumeListFilters) -> tuple[str, list[object]]:
     scope_sql, params = scope_condition(user, "v")
     conditions = [scope_sql]
 
+    if f.closed == "open":
+        conditions.append("v.closed_at IS NULL")
+    elif f.closed == "only":
+        conditions.append("v.closed_at IS NOT NULL")
+
     if f.q:
         like = f"%{_escape_like(f.q)}%"
         conditions.append(
@@ -85,12 +101,18 @@ def _where(user: CurrentUser, f: ResumeListFilters) -> tuple[str, list[object]]:
     if f.source:
         conditions.append("v.source = ?")
         params.append(f.source)
-    if f.status:
-        conditions.append("v.status = ?")
-        params.append(f.status)
+    if f.match_result:
+        conditions.append("v.match_result = ?")
+        params.append(f.match_result)
+    if f.stage:
+        conditions.append("v.stage = ?")
+        params.append(f.stage)
     if f.received_from:
         conditions.append("v.received_at >= ?")
         params.append(f"{f.received_from} 00:00:00")
+    elif f.since:
+        conditions.append("v.received_at >= ?")
+        params.append(f"{f.since} 00:00:00")
     if f.received_to:
         conditions.append("v.received_at < date(?, '+1 day')")
         params.append(f.received_to)
@@ -117,7 +139,7 @@ def _order_by(sort: str, order: str) -> str:
 
 
 def resume_access(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> str:
-    """這位使用者能不能看這份履歷（含已封存）：'ok'、'not_found'（不存在）或 'forbidden'（不在資料範圍）。"""
+    """這位使用者能不能看這份履歷（含已結案）：'ok'、'not_found'（不存在）或 'forbidden'（不在資料範圍）。"""
     if conn.execute("SELECT 1 FROM resumes WHERE id = ?", (resume_id,)).fetchone() is None:
         return "not_found"
     # 待指派（尚未對應職缺）的履歷：系統管理員與招募專員可看，規則見 core/permissions.py
@@ -129,7 +151,7 @@ def list_job_options(conn: sqlite3.Connection, user: CurrentUser) -> list[dict[s
 
     - admin：全部職缺，最後加「待指派」
     - recruiter：自己負責的職缺
-    - manager：轉寄給自己的履歷涉及的職缺
+    - manager：只有本版不開放（scope 為 0 筆）
     """
     if user.role == "admin":
         rows = conn.execute("SELECT id, title FROM jobs ORDER BY title").fetchall()
@@ -160,15 +182,12 @@ def list_resumes(
     order: str = DEFAULT_ORDER,
     page: int = 1,
     page_size: int = PAGE_SIZE,
-    archived: bool = False,
 ) -> ResumeListPage:
-    """P03 列表（未封存）；archived=True 為 P05 已封存列表，多回傳封存時間與原因。"""
+    """P03 列表；filters.closed 決定是否包含已結案。每頁 20 筆。"""
     where_sql, params = _where(user, filters)
-    # 表名只來自這裡的常數，不接受外部輸入
-    view = "v_archived_list" if archived else "v_resume_list"
 
     total = conn.execute(
-        f"SELECT count(*) FROM {view} v WHERE {where_sql}", params
+        f"SELECT count(*) FROM v_resume_base v WHERE {where_sql}", params
     ).fetchone()[0]
 
     # 頁碼超出範圍時改到最後一頁
@@ -178,10 +197,10 @@ def list_resumes(
     rows = conn.execute(
         f"""
         SELECT v.id, v.received_at, v.name, v.job_id, v.job_title, v.source,
-               v.school, v.major, v.degree, v.experience_range, v.status, v.recruiter,
-               v.parse_failed, v.needs_manual_fill, v.duplicate_of, v.is_read,
-               v.archived_at, v.archive_reason
-        FROM {view} v
+               v.school, v.major, v.degree, v.experience_range, v.origin,
+               v.match_result, v.stage, v.closed_at, v.close_reason,
+               v.recruiter, v.parse_failed, v.needs_manual_fill, v.is_read
+        FROM v_resume_base v
         WHERE {where_sql}
         ORDER BY {_order_by(sort, order)}
         LIMIT ? OFFSET ?
@@ -191,7 +210,6 @@ def list_resumes(
 
     items = [
         {
-            **({"archived_at": _to_iso(r["archived_at"]), "archive_reason": r["archive_reason"]} if archived else {}),
             "id": r["id"],
             "received_at": _to_iso(r["received_at"]),
             "name": r["name"],
@@ -202,11 +220,14 @@ def list_resumes(
             "major": r["major"],
             "degree": r["degree"],
             "experience_range": r["experience_range"],
-            "status": r["status"],
+            "origin": r["origin"],
+            "match_result": r["match_result"],
+            "stage": r["stage"],
+            "closed_at": _to_iso(r["closed_at"]),
+            "close_reason": r["close_reason"],
             "recruiter": r["recruiter"],
             "parse_failed": bool(r["parse_failed"]),
             "needs_manual_fill": bool(r["needs_manual_fill"]),
-            "duplicate_of": r["duplicate_of"],
             "is_read": bool(r["is_read"]),
         }
         for r in rows
@@ -224,14 +245,13 @@ def neighbor_ids(
 ) -> tuple[int | None, int | None]:
     """依列表的篩選與排序，回傳這份履歷的上一份、下一份 id（可跨頁；到頭或到尾為 None）。
 
-    目前這份即使已不符合篩選條件（例如剛變更狀態），也放回同一個排序中定位，前後一筆照樣可用。
-    已封存的履歷不在 P03 列表中，回傳 (None, None)。
+    目前這份即使已不符合篩選條件（例如剛結案），也放回同一個排序中定位，前後一筆照樣可用。
     """
     where_sql, params = _where(user, filters)
     scope_sql, scope_params = scope_condition(user, "v")
     rows = conn.execute(
         f"""
-        SELECT v.id FROM v_resume_list v
+        SELECT v.id FROM v_resume_base v
         WHERE ({where_sql}) OR (v.id = ? AND {scope_sql})
         ORDER BY {_order_by(sort, order)}
         """,

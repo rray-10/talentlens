@@ -3,7 +3,7 @@ import { Typography } from 'antd';
 import { formatRate } from './period';
 import type { FunnelRow } from './types';
 
-export type FunnelCounts = Pick<FunnelRow, 'received' | 'forwarded' | 'interview' | 'hired'>;
+export type FunnelCounts = Pick<FunnelRow, 'received' | 'matched' | 'interview' | 'hired'>;
 
 // 由淺到深（占主色的比例，其餘混入底色）
 const SHADES = [35, 55, 78, 100];
@@ -11,7 +11,7 @@ const SHADES = [35, 55, 78, 100];
 export function FunnelChart({ title, counts }: { title: string; counts: FunnelCounts }) {
   const stages = [
     { label: '收到履歷', value: counts.received },
-    { label: '成功轉寄主管', value: counts.forwarded },
+    { label: '符合', value: counts.matched },
     { label: '面試中', value: counts.interview },
     { label: '已錄取', value: counts.hired },
   ];
