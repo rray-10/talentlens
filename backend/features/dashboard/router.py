@@ -20,7 +20,7 @@ from backend.db import get_conn
 from ..common.errors import AppError
 from ..common.session import current_user_id
 from .pdf import render_report_pdf
-from .service import Period, cards, report, taipei_today, visible_jobs, weekly_trend
+from .service import Period, cards, report, taipei_today, trend_range, visible_jobs, weekly_trend
 
 router = APIRouter(prefix="/dashboard", tags=["首頁統計"])
 
@@ -60,17 +60,36 @@ def get_trend(
             _raise(exc)
 
 
+@router.get("/trend/range")
+def get_trend_range(
+    request: Request,
+    start: date,
+    end: date,
+    granularity: str = Query(default="week", pattern="^(week|month)$"),
+    job_ids: Optional[List[int]] = Query(default=None),
+    user_id: int = Depends(current_user_id),
+    today: date = Depends(get_today),
+) -> list:
+    with closing(get_conn(request.app.state.db_path)) as conn:
+        try:
+            return trend_range(conn, user_id, today, start, end, granularity, job_ids)
+        except AppError as exc:
+            _raise(exc)
+
+
 @router.get("/report")
 def get_report(
     request: Request,
     start: date,
     end: date,
     job_ids: Optional[List[int]] = Query(default=None),
+    compare_mode: str = Query(default="off", pattern="^(off|lastYear|custom)$"),
+    compare_start: Optional[date] = None,
     user_id: int = Depends(current_user_id),
 ) -> dict:
     with closing(get_conn(request.app.state.db_path)) as conn:
         try:
-            return report(conn, user_id, Period(start, end), job_ids)
+            return report(conn, user_id, Period(start, end), job_ids, compare_mode, compare_start)
         except AppError as exc:
             _raise(exc)
 
@@ -81,12 +100,14 @@ def get_report_pdf(
     start: date,
     end: date,
     job_ids: Optional[List[int]] = Query(default=None),
+    compare_mode: str = Query(default="off", pattern="^(off|lastYear|custom)$"),
+    compare_start: Optional[date] = None,
     user_id: int = Depends(current_user_id),
 ) -> Response:
     with closing(get_conn(request.app.state.db_path)) as conn:
         """週報 PDF（US-15）：與畫面共用 report() 資料，權限同週報。"""
         try:
-            data = report(conn, user_id, Period(start, end), job_ids)
+            data = report(conn, user_id, Period(start, end), job_ids, compare_mode, compare_start)
         except AppError as exc:
             _raise(exc)
         exporter = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()["name"]
