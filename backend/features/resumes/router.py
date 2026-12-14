@@ -5,7 +5,7 @@ import calendar
 from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from backend import db
 from backend.core.access_log import log_access
 
-from . import detail, export, flow, matching, referral, repo
+from . import detail, edit, export, flow, matching, referral, repo
 from .flow import FlowError
 
 TAIPEI = timezone(timedelta(hours=8))
@@ -564,3 +564,53 @@ def convert_referral(
                    target_id=int(result["converted_resume_id"]), ip=_client_ip(request))
         conn.commit()
     return result
+
+
+class FieldsBody(BaseModel):
+    changes: dict[str, Any]
+
+
+@router.patch("/{resume_id}/fields")
+def save_fields(
+    resume_id: int,
+    body: FieldsBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """人工編輯履歷欄位：一次儲存；沒有實際變動不寫入、不留存取紀錄。結案後唯讀。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            result = edit.save(conn, resume_id, body.changes, user.id)
+        except FlowError as err:
+            conn.rollback()
+            raise _flow_error(err) from None
+        if result["changed"]:
+            log_access(conn, "resume_edit", user_id=user.id, target_type="resume", target_id=resume_id,
+                       ip=_client_ip(request))
+        conn.commit()
+    return result
+
+
+@router.post("/{resume_id}/import-conflicts/{field}/apply")
+def apply_import_conflict(
+    resume_id: int,
+    field: str,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """執意覆蓋：套用重新匯入時被保留的值。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            edit.apply_conflict(conn, resume_id, field, user.id)
+        except FlowError as err:
+            conn.rollback()
+            raise _flow_error(err) from None
+        log_access(conn, "resume_edit", user_id=user.id, target_type="resume", target_id=resume_id,
+                   ip=_client_ip(request))
+        conn.commit()
+    return {"field": field, "applied": True}
+

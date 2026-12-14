@@ -20,6 +20,7 @@ from pathlib import Path
 
 from backend import db
 from backend.features.jobs.normalize import normalize_title
+from backend.features.resumes import edit as resume_edit
 
 from .attachments import check_attachment
 from .contact import normalize_email, normalize_phone
@@ -191,18 +192,18 @@ def _insert_resume(
     return resume_id
 
 
-def _insert_children(conn: sqlite3.Connection, resume_id: int, resume: ParsedResume) -> None:
-    """經歷、技能、語言。"""
-    for exp in resume.experiences:
+def _insert_children(conn: sqlite3.Connection, resume_id: int, resume: ParsedResume, skip: frozenset = frozenset()) -> None:
+    """經歷、技能、語言。skip 為人工修改過、不覆蓋的欄位（work_experiences、skills、languages）。"""
+    for exp in (resume.experiences if "work_experiences" not in skip else []):
         conn.execute(
             "INSERT INTO work_experiences (resume_id, company, title, start_month, end_month, is_current,"
             " industry, company_size, description) VALUES (?,?,?,?,?,?,?,?,?)",
             (resume_id, exp.company, exp.title, exp.start_month, exp.end_month, int(exp.is_current),
              exp.industry, exp.company_size, exp.description),
         )
-    for skill in dict.fromkeys(resume.skills):  # 去重但保留順序
+    for skill in (dict.fromkeys(resume.skills) if "skills" not in skip else []):  # 去重但保留順序
         conn.execute("INSERT OR IGNORE INTO resume_skills (resume_id, skill) VALUES (?, ?)", (resume_id, skill))
-    for lang in resume.languages:
+    for lang in (resume.languages if "languages" not in skip else []):
         conn.execute(
             "INSERT OR IGNORE INTO resume_languages (resume_id, language, listening, speaking, reading, writing)"
             " VALUES (?,?,?,?,?,?)",
@@ -277,6 +278,24 @@ def _add_delivery(conn: sqlite3.Connection, resume_id: int, email_id: int, resum
         _reopen_if_closed(conn, resume_id, imported_by)
 
 
+def _imported_lists(resume: ParsedResume) -> dict[str, list]:
+    """匯入檔中的經歷、技能、語言，格式與人工編輯相同（用來比對是否有差異）。"""
+    return {
+        "work_experiences": [
+            {"company": e.company, "title": e.title, "start_month": e.start_month, "end_month": e.end_month,
+             "is_current": int(bool(e.is_current)), "industry": e.industry, "company_size": e.company_size,
+             "description": e.description}
+            for e in resume.experiences
+        ],
+        "skills": list(dict.fromkeys(resume.skills)),
+        "languages": [
+            {"language": lang.language, "listening": lang.listening, "speaking": lang.speaking,
+             "reading": lang.reading, "writing": lang.writing}
+            for lang in resume.languages
+        ],
+    }
+
+
 def _replace_content(conn: sqlite3.Connection, resume_id: int, resume: ParsedResume, applied: str) -> None:
     values = _resume_content(resume)
     values.update(
@@ -288,11 +307,29 @@ def _replace_content(conn: sqlite3.Connection, resume_id: int, resume: ParsedRes
         parse_failed=int(resume.parse_failed),
         needs_manual_fill=int(resume.source == "自行投遞" or resume.manual_fill or resume.parse_failed),
     )
+    # 人工修改過的欄位不被覆蓋：有差異者記在待覆蓋（人資可選擇執意覆蓋）
+    manual = set(resume_edit.manual_fields(conn, resume_id))
+    if manual:
+        current = conn.execute("SELECT * FROM resumes WHERE id = ?", (resume_id,)).fetchone()
+        for column in list(values):
+            if column in manual:
+                if not resume_edit._same(values[column], current[column]):
+                    resume_edit.record_conflict(conn, resume_id, column, values[column])
+                del values[column]
     assignments = ", ".join(f"{column} = ?" for column in values)
     conn.execute(f"UPDATE resumes SET {assignments} WHERE id = ?", (*values.values(), resume_id))
-    for table in ("work_experiences", "resume_skills", "resume_languages"):
+    skip: set[str] = set()
+    imported = _imported_lists(resume)
+    for field_name, table in (("work_experiences", "work_experiences"), ("skills", "resume_skills"),
+                              ("languages", "resume_languages")):
+        if field_name in manual:
+            current_list = resume_edit._current_list(conn, resume_id, field_name)
+            if not resume_edit._same(imported[field_name], current_list):
+                resume_edit.record_conflict(conn, resume_id, field_name, imported[field_name])
+            skip.add(field_name)
+            continue
         conn.execute(f"DELETE FROM {table} WHERE resume_id = ?", (resume_id,))
-    _insert_children(conn, resume_id, resume)
+    _insert_children(conn, resume_id, resume, frozenset(skip))
 
 
 def _reopen_if_closed(conn: sqlite3.Connection, resume_id: int, imported_by: int | None) -> None:
@@ -598,9 +635,10 @@ def reparse_failed(conn: sqlite3.Connection, client: LLMClient | None | object =
         if resume.parse_failed:
             continue
         current = dict(conn.execute("SELECT * FROM resumes WHERE id = ?", (row["id"],)).fetchone())
+        manual = set(resume_edit.manual_fields(conn, row["id"]))
         updates = {
             column: getattr(resume, column) for column in _RESUME_COLUMNS
-            if current.get(column) is None and getattr(resume, column) is not None
+            if current.get(column) is None and getattr(resume, column) is not None and column not in manual
         }
         if updates.get("salary_negotiable") is not None:
             updates["salary_negotiable"] = int(updates["salary_negotiable"])
@@ -616,6 +654,6 @@ def reparse_failed(conn: sqlite3.Connection, client: LLMClient | None | object =
                 (*updates.values(), row["id"]),
             )
             if not conn.execute("SELECT 1 FROM work_experiences WHERE resume_id = ?", (row["id"],)).fetchone():
-                _insert_children(conn, row["id"], resume)
+                _insert_children(conn, row["id"], resume, frozenset(manual & {"work_experiences", "skills", "languages"}))
         fixed.append(row["id"])
     return fixed
