@@ -11,7 +11,9 @@ from backend.db import get_conn
 
 
 def get_db(request: Request) -> Iterator[sqlite3.Connection]:
-    conn = get_conn(request.app.state.db_path)
+    # FastAPI 會在不同執行緒執行同步依賴；每個請求各自有一條連線、依序使用、請求結束就關閉，
+    # 不會被兩個執行緒同時使用，所以關閉 check_same_thread 是安全的。
+    conn = get_conn(request.app.state.db_path, check_same_thread=False)
     try:
         yield conn
     finally:

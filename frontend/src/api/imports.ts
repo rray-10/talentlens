@@ -28,3 +28,16 @@ export function importEmlFiles(files: File[]): Promise<ImportResult> {
   }
   return apiRequest<ImportResult>('/imports/eml', { method: 'POST', formData });
 }
+
+export interface SyncResult extends ImportResult {
+  /** 還有新信超過單次上限未處理，可再同步一次 */
+  has_more: boolean;
+}
+
+/**
+ * 同步信件（P03）：從收信信箱抓最近幾天的新信並匯入。
+ * 未設定信箱 400、同步進行中 409、信箱無法連線 502、用人主管 403，皆拋出 ApiError
+ */
+export function syncMailbox(): Promise<SyncResult> {
+  return apiRequest<SyncResult>('/imports/sync', { method: 'POST' });
+}

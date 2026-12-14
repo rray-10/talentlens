@@ -77,7 +77,33 @@ access_log /var/log/nginx/talentlens.access.log no_query;
 - 備份必須加密，且備份檔的權限同樣為 600。
 - 資料目錄 `data/` 與 `data/emails/` 不進版控（已在 .gitignore）。
 
-## 5. 上線前檢查清單
+## 5. 收信信箱與每日同步
+
+P03「同步信件」按鈕與每日排程使用同一個流程（`backend/features/importer/sync.py`）：抓最近 3 天收到的信，已處理過的信以 Message-ID 去重，不會重複建立履歷。只讀取信件，不標記已讀、不搬移。
+
+**信箱設定**（寫在專案根目錄的 `.env`，不進版控）：
+
+| 設定 | 說明 |
+|---|---|
+| `TL_MAILBOX` | `local`（本機資料夾，開發與示範用）或 `graph`（Outlook／Microsoft 365）。未設定時按鈕會顯示「尚未設定收信信箱」 |
+| `TL_MAILBOX_DIR` | `local` 用，預設 `data/mailbox`；把 `.eml` 放進去就等於收到信 |
+| `TL_GRAPH_TENANT_ID`、`TL_GRAPH_CLIENT_ID`、`TL_GRAPH_CLIENT_SECRET` | `graph` 用，由公司 IT 在 Microsoft Entra ID 註冊應用程式後提供（應用程式權限 `Mail.Read`，需管理員同意；建議以 Application Access Policy 限制只能讀招募信箱） |
+| `TL_GRAPH_MAILBOX` | `graph` 用，招募信箱地址 |
+
+> Outlook（Graph）的連線尚未以真實信箱驗證。拿到授權後，先執行 `.venv/bin/python -m backend.features.importer.sync --dry-run`，確認能列出信件再啟用排程。
+
+**每日 09:00 排程**（cron，台北時間）：
+
+```cron
+CRON_TZ=Asia/Taipei
+0 9 * * * cd /srv/talentlens && .venv/bin/python -m backend.features.importer.sync >> logs/mailbox-sync.log 2>&1
+```
+
+- 路徑換成實際部署目錄；`logs/` 需先建立。日誌只記數量與錯誤原因，不記主旨或寄件人。
+- 同一時間只會有一個同步：排程執行時有人按「同步信件」，會顯示「正在同步信件，請稍後再試」。
+- 單次最多處理 100 封新信，超過的部分下次同步繼續；要補抓較早的信可加 `--days 14`。
+
+## 6. 上線前檢查清單
 
 - [ ] HTTPS 已啟用，HTTP 會轉向 HTTPS
 - [ ] uvicorn 使用 `--proxy-headers --forwarded-allow-ips=127.0.0.1`
@@ -88,3 +114,4 @@ access_log /var/log/nginx/talentlens.access.log no_query;
 - [ ] 永久刪除會同時刪除附件與 `.eml` 檔案（履歷功能完成後確認）
 - [ ] 部門清單、履歷保存期限已由 PM 確認
 - [ ] 前端以 `npm run build` 產生 dist，並在正式網址實際登入測試
+- [ ] 收信信箱已設定（`TL_MAILBOX`），`sync --dry-run` 成功，每日 09:00 排程已建立

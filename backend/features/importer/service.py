@@ -10,7 +10,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Iterable, List
 
-from .store import ImportResult, import_eml
+from .store import _DEFAULT, ImportResult, import_eml
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,8 @@ DUPLICATE = "已存在略過"
 FOLLOWUP = "追問掛回"
 SKIPPED = "略過"
 UNREADABLE = "無法讀取"
+# 不支援的格式每次都會重跑（補上解析器後自動處理），說明以此開頭
+UNSUPPORTED_DETAIL = "尚未支援的信件格式"
 
 
 class ImportLimitError(ValueError):
@@ -64,7 +66,7 @@ def _classify(result: ImportResult) -> tuple[str, str]:
     if outcome == "非應徵信":
         return SKIPPED, f"非應徵信：{result.note or ''}"
     if outcome == "不支援的格式":
-        return SKIPPED, f"尚未支援的信件格式，未寫入：{result.note or ''}"
+        return SKIPPED, f"{UNSUPPORTED_DETAIL}，未寫入：{result.note or ''}"
     return UNREADABLE, result.error or "處理失敗"
 
 
@@ -87,17 +89,32 @@ def import_files(
         if len(raw) > MAX_FILE_BYTES:
             summary.results.append(FileResult(name, UNREADABLE, "單檔超過 10 MB"))
             continue
-        try:
-            result = import_eml(conn, raw, imported_by=user_id)
-            conn.commit()
-            outcome, detail = _classify(result)
-            summary.results.append(FileResult(name, outcome, detail))
-        except sqlite3.Error:
-            conn.rollback()
-            logger.exception("匯入信件寫入失敗")
-            summary.results.append(FileResult(name, UNREADABLE, "寫入資料庫失敗"))
-        except Exception as exc:  # noqa: BLE001 - 單封失敗不影響整批，原因顯示給 HR
-            conn.rollback()
-            logger.exception("匯入信件失敗")
-            summary.results.append(FileResult(name, UNREADABLE, f"無法讀取（{type(exc).__name__}）"))
+        summary.results.append(import_one(conn, name, raw, imported_by=user_id))
     return summary
+
+
+def import_one(
+    conn: sqlite3.Connection,
+    name: str,
+    raw: bytes,
+    *,
+    imported_by: int | None,
+    client: object = _DEFAULT,
+) -> FileResult:
+    """匯入一封信並提交；失敗時回滾，只記在結果中（不影響同批其他信）。
+
+    imported_by 為 None 代表自動收信（同步信件、每日排程），processed_messages.via 會記為「自動收信」。
+    """
+    try:
+        result = import_eml(conn, raw, imported_by=imported_by, client=client)
+        conn.commit()
+        outcome, detail = _classify(result)
+        return FileResult(name, outcome, detail)
+    except sqlite3.Error:
+        conn.rollback()
+        logger.exception("匯入信件寫入失敗")
+        return FileResult(name, UNREADABLE, "寫入資料庫失敗")
+    except Exception as exc:  # noqa: BLE001 - 單封失敗不影響整批，原因顯示給 HR
+        conn.rollback()
+        logger.exception("匯入信件失敗")
+        return FileResult(name, UNREADABLE, f"無法讀取（{type(exc).__name__}）")
