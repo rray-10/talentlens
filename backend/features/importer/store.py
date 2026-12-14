@@ -604,6 +604,11 @@ def reparse_failed(conn: sqlite3.Connection, client: LLMClient | None | object =
         }
         if updates.get("salary_negotiable") is not None:
             updates["salary_negotiable"] = int(updates["salary_negotiable"])
+        # 與正常匯入相同的統一規則（見 import_eml）：工作類型「全職」→「正職」、平台名稱統一
+        if updates.get("work_type") == "全職":
+            updates["work_type"] = "正職"
+        if "source" in updates:
+            updates["source"] = normalize_source(updates["source"])
         with conn:
             sets = ", ".join(f"{column} = ?" for column in updates)
             conn.execute(

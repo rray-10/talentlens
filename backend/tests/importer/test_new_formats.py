@@ -44,7 +44,7 @@ def test_b_summary_notice_is_parsed_not_blank(conn: sqlite3.Connection) -> None:
                 B_NOTICE, html=f"<html><body><pre>{B_NOTICE}</pre></body></html>")
     result = store.import_eml(conn, raw, client=None)
     row = _resume(conn, result.resume_id)
-    assert (row["name"], row["platform_title"], row["source"]) == ("吳承翰", "Java後端工程師", "B 人力銀行")
+    assert (row["name"], row["platform_title"], row["source"]) == ("吳承翰", "Java後端工程師", "111")
     assert result.job_id == 1
     assert (row["completeness"], row["needs_manual_fill"], row["parse_failed"]) == ("部分", 1, 0)
     assert row["applied_at"] == "2026-10-03 00:00:00"
@@ -57,7 +57,7 @@ def test_d_summary_notice_fields_and_no_sensitive(conn: sqlite3.Connection) -> N
     result = store.import_eml(conn, raw, client=None)
     row = _resume(conn, result.resume_id)
     assert (row["school"], row["major"], row["experience_range"]) == ("國立臺北大學", "公共行政暨政策學系", "7年")
-    assert row["nationality"] is None
+    assert "nationality" not in row.keys()  # 國籍不建欄位（CLAUDE.md 規則 5）
     exp = conn.execute("SELECT company, title, start_month, end_month FROM work_experiences WHERE resume_id = ?",
                        (result.resume_id,)).fetchone()
     assert tuple(exp) == ("遠山顧問", "專案經理", "2019-06", "2026-10")
@@ -81,7 +81,7 @@ def test_plain_text_forward_keeps_platform_and_referrer(conn: sqlite3.Connection
     raw = _mail("FW: 【B人力銀行】應徵履歷－莊凱文【商務開發】", "林怡君 HR <yijun.lin@company.example.com>", text)
     result = store.import_eml(conn, raw, client=None)
     row = _resume(conn, result.resume_id)
-    assert (row["name"], row["source"], row["platform_title"]) == ("莊凱文", "B 人力銀行", "商務開發")
+    assert (row["name"], row["source"], row["platform_title"]) == ("莊凱文", "111", "商務開發")
     assert "yijun.lin@company.example.com" in row["referrer"]
 
 
