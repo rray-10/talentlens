@@ -350,14 +350,14 @@ def test_neighbors_respect_filters_and_sort(client: TestClient, add_resume: Resu
     add_resume(match_result="待確認", experience_min_years=2)
     c = add_resume(match_result="符合", stage="已安排面試", experience_min_years=3)
     d = add_resume(match_result="符合", stage="已安排面試", experience_min_years=5)
-    assert neighbors(client, c, received_from="2000-01-01", match_result="符合", sort="experience", order="asc") == (a, d)
+    assert neighbors(client, c, received_from="2000-01-01", match_result=["符合"], sort="source", order="asc") == (a, d)
 
 
 def test_neighbors_when_current_no_longer_matches_filter(client: TestClient, add_resume: ResumeFactory) -> None:
     a = add_resume(received_at="2026-12-03 09:00:00", match_result="待確認")
     changed = add_resume(received_at="2026-12-02 09:00:00", match_result="符合", stage="待聯繫")
     c = add_resume(received_at="2026-12-01 09:00:00", match_result="待確認")
-    assert neighbors(client, changed, received_from="2000-01-01", match_result="待確認") == (a, c)
+    assert neighbors(client, changed, received_from="2000-01-01", match_result=["待確認"]) == (a, c)
 
 
 def test_neighbors_stay_in_scope(client: TestClient, add_resume: ResumeFactory) -> None:
@@ -403,3 +403,29 @@ def test_note_permissions(client: TestClient, add_resume: ResumeFactory) -> None
     other = add_resume(job_id=JOB_B)
     assert post_note(client, other, "別人的", RECRUITER_A).status_code == 403
     assert post_note(client, 999, "不存在").status_code == 404
+
+
+def test_missing_fields_follow_content_not_source() -> None:
+    # 待人工補填依實際內容判斷：欄位都有就不提示，不因為是自行投遞而提示
+    from backend.features.resumes.detail import missing_fields
+
+    full = {"name": "郭欣妤", "phone": "0912", "email": "a@example.com", "school": "某大學", "degree": "學士", "major": "資工"}
+    assert missing_fields(full, [{"company": "A"}], ["Go"]) == []
+    assert missing_fields({**full, "phone": None, "major": ""}, [], ["Go"]) == ["電話", "科系", "工作經歷"]
+    assert missing_fields(full, [{"company": "A"}], []) == ["技能"]
+
+
+def test_neighbors_follow_include_closed_like_the_list(client: TestClient, add_resume: ResumeFactory) -> None:
+    # 前端網址用 include_closed=true：列表與上一份／下一份必須看到同一組履歷（已結案的也要算進去）
+    open_a = add_resume(received_at="2026-12-03 09:00:00", match_result="符合", stage="待聯繫")
+    closed_b = add_resume(
+        received_at="2026-12-04 09:00:00", match_result="符合", stage="待聯繫", closed_at="2026-12-05 10:00:00",
+        close_reason="未回覆", pre_close_match_result="符合", pre_close_stage="待聯繫",
+    )
+    open_c = add_resume(received_at="2026-12-05 09:00:00", match_result="符合", stage="待聯繫")
+    params = {"include_closed": "true", "received_from": "2000-01-01"}
+    # 預設排序為投遞日期新到舊：open_c（最新）→ closed_b（已結案，仍在列表中）→ open_a
+    first = client.get(f"/api/resumes/{open_c}/neighbors", params=params, headers=as_user(ADMIN))
+    assert first.json() == {"prev_id": None, "next_id": closed_b}
+    middle = client.get(f"/api/resumes/{closed_b}/neighbors", params=params, headers=as_user(ADMIN))
+    assert middle.json() == {"prev_id": open_c, "next_id": open_a}

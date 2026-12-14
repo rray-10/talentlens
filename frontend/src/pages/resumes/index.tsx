@@ -1,6 +1,6 @@
 // P03 履歷列表：條件全部存在網址上，任一條件變更都重新查詢
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Segmented, Typography, message } from 'antd';
+import { Button, Checkbox, Typography, message } from 'antd';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { fetchJobOptions, fetchResumeList } from '../../api/resumes';
@@ -19,6 +19,7 @@ import {
   DEFAULT_SORT,
   RESUME_LIST_QUERY,
   hasActiveFilters,
+  includesClosed,
   toListParams,
 } from '../../features/resumes/listQuery';
 import { useQueryState } from '../../lib/query-state';
@@ -123,27 +124,17 @@ export function ResumesPage() {
           </>
         }
       />
-      <div style={{ marginBottom: 12, maxWidth: 480 }}>
-        <ResumeSearchBar value={values.q} onSearch={(q) => setValues({ q })} />
-      </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
-      <Segmented<string>
-        value={values.match_result ?? 'all'}
-        onChange={(value) => setValues({ match_result: value === 'all' ? null : (value as never), page: 1 })}
-        options={[
-          { value: 'all', label: '全部' },
-          { value: '符合', label: '符合' },
-          { value: '待確認', label: '待確認' },
-          { value: '不符合', label: '不符合' },
-          { value: 'referrable', label: '可轉介' },
-        ]}
-      />
-      <Checkbox
-        checked={values.include_closed}
-        onChange={(e) => setValues({ include_closed: e.target.checked, page: 1 })}
-      >
-        包含已結案
-      </Checkbox>
+        <div style={{ maxWidth: 480, flex: '1 1 320px' }}>
+          <ResumeSearchBar value={values.q} onSearch={(q) => setValues({ q })} />
+        </div>
+        <Checkbox
+          checked={includesClosed(values)}
+          disabled={values.status.includes('結案')}
+          onChange={(e) => setValues({ include_closed: e.target.checked, page: 1 })}
+        >
+          包含已結案
+        </Checkbox>
       </div>
       <ResumeFilterBar
         values={values}

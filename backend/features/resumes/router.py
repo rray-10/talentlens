@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from backend import db
 from backend.core.access_log import log_access
 
-from . import detail, flow, matching, repo
+from . import detail, flow, matching, referral, repo
 from .flow import FlowError
 
 TAIPEI = timezone(timedelta(hours=8))
@@ -59,16 +59,6 @@ def _parse_date(value: str | None, label: str) -> str | None:
         raise _bad_request("INVALID_DATE", f"{label}格式不正確，應為 YYYY-MM-DD") from None
 
 
-def _parse_job(value: str | None) -> int | str | None:
-    if value is None or value == "":
-        return None
-    if value == repo.UNCLASSIFIED:
-        return repo.UNCLASSIFIED
-    if value.isdigit():
-        return int(value)
-    raise _bad_request("INVALID_JOB", "應徵職缺參數不正確")
-
-
 @router.get("/job-options")
 def job_options(user: Annotated[CurrentUser, Depends(get_current_user)]) -> dict[str, object]:
     """篩選列「應徵職缺」的選項（依角色）。id 為 null 代表「待指派」，只有 admin 會有。
@@ -86,13 +76,22 @@ class ListQuery:
     order: str
 
 
+def _values(raw: list[str], allowed: tuple[str, ...] | None, code: str, message: str) -> tuple[str, ...]:
+    """多選參數：去掉空字串、重複值；不在允許清單內的回 400。"""
+    out = tuple(dict.fromkeys(v for v in raw if v != ""))
+    if allowed is not None and any(v not in allowed for v in out):
+        raise _bad_request(code, message)
+    return out
+
+
 def list_query(
     q: Annotated[str | None, Query(max_length=100)] = None,
-    job: str | None = None,
-    source: str | None = None,
-    match_result: str | None = None,
-    stage: str | None = None,
+    job: Annotated[list[str], Query()] = [],
+    source: Annotated[list[str], Query()] = [],
+    match_result: Annotated[list[str], Query()] = [],
+    status: Annotated[list[str], Query()] = [],
     closed: str = "open",
+    include_closed: bool = False,
     received_from: str | None = None,
     received_to: str | None = None,
     exp_min: Annotated[int | None, Query(ge=0, le=50)] = None,
@@ -101,37 +100,42 @@ def list_query(
     sort: str = repo.DEFAULT_SORT,
     order: str = repo.DEFAULT_ORDER,
 ) -> ListQuery:
-    """列表的篩選與排序參數（與前端 P03 的 query string 同名）；列表與上一份／下一份共用。"""
+    """列表的篩選與排序參數（與前端 P03 的 query string 同名；多選以重複參數傳遞）。列表與上一份／下一份共用。"""
     keyword = q.strip() if q else None
-    if source and source not in repo.SOURCES:
-        raise _bad_request("INVALID_SOURCE", "來源管道不正確")
-    if match_result and match_result not in repo.MATCH_RESULTS and match_result != "referrable":
-        raise _bad_request("INVALID_MATCH_RESULT", "配對結果不正確")
-    if stage and stage not in repo.STAGES:
-        raise _bad_request("INVALID_STAGE", "流程階段不正確")
+    jobs = _values(job, None, "INVALID_JOB", "應徵職缺參數不正確")
+    for value in jobs:
+        if value != repo.UNCLASSIFIED and not value.isdigit():
+            raise _bad_request("INVALID_JOB", "應徵職缺參數不正確")
+    sources = _values(source, repo.SOURCES, "INVALID_SOURCE", "來源管道不正確")
+    matches = _values(match_result, repo.MATCH_FILTERS, "INVALID_MATCH_RESULT", "配對結果不正確")
+    statuses = _values(status, repo.FLOW_STATUSES, "INVALID_STATUS", "流程狀態不正確")
     if closed not in repo.CLOSED_MODES:
         raise _bad_request("INVALID_CLOSED", "結案篩選不正確")
+    # 前端網址用 include_closed=true（勾選「包含已結案」）；與 closed=all 相同。列表與上一份／下一份都要讀到，否則兩邊結果不同
+    if include_closed and closed == "open":
+        closed = "all"
+    # 選了「結案」就一定要包含已結案的履歷
+    if repo.CLOSED_FLOW_STATUS in statuses and closed == "open":
+        closed = "all"
     if sort not in repo.SORT_COLUMNS:
         raise _bad_request("INVALID_SORT", "排序欄位不正確")
     if order not in ("asc", "desc"):
         raise _bad_request("INVALID_SORT", "排序方向不正確")
 
-    date_from = _parse_date(received_from, "收信日期（起）")
-    date_to = _parse_date(received_to, "收信日期（迄）")
+    date_from = _parse_date(received_from, "投遞日期（起）")
+    date_to = _parse_date(received_to, "投遞日期（迄）")
     if date_from and date_to and date_to < date_from:
         raise _bad_request("INVALID_DATE_RANGE", "迄日不可早於起日")
     if exp_min is not None and exp_max is not None and exp_max < exp_min:
         raise _bad_request("INVALID_EXPERIENCE_RANGE", "年資上限不可小於下限")
 
-    # 可轉介：不符合且未結案（只有不符合的履歷可以轉介）
-    referrable = match_result == "referrable"
     filters = repo.ResumeListFilters(
         q=keyword or None,
-        job=_parse_job(job),
-        source=source or None,
-        match_result="不符合" if referrable else (match_result or None),
-        closed="open" if referrable else closed,
-        stage=stage or None,
+        jobs=jobs,
+        sources=sources,
+        match_results=matches,
+        statuses=statuses,
+        closed=closed,
         received_from=date_from,
         received_to=date_to,
         since=_default_since(),
@@ -432,3 +436,91 @@ def create_note(
         note = detail.add_note(conn, resume_id, user.id, content)
         conn.commit()
     return note
+
+
+class ReferralBody(BaseModel):
+    target_job_id: int
+
+
+@router.get("/{resume_id}/referral-targets")
+def referral_targets(
+    resume_id: int,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """可以轉介的職缺（開放中、必要條件全部符合）。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        return {"items": referral.eligible_target_jobs(conn, resume_id)}
+
+
+@router.post("/{resume_id}/referrals")
+def create_referral(
+    resume_id: int,
+    body: ReferralBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """建立轉介（狀態：未回覆）；同一職缺已有轉介時回傳既有的那一筆（冪等）。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            referral_id, created = referral.create_referral(conn, resume_id, body.target_job_id, user.id)
+        except FlowError as err:
+            conn.rollback()
+            raise _flow_error(err) from None
+        if created:
+            log_access(conn, "referral_create", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        conn.commit()
+    return {"id": referral_id, "created": created}
+
+
+class ReferralContactBody(BaseModel):
+    channel: str
+    result: str
+    note: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/{resume_id}/referrals/{referral_id}/contacts")
+def add_referral_contact(
+    resume_id: int,
+    referral_id: int,
+    body: ReferralContactBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """聯繫求職者：記錄管道、結果與備註（不改變轉介狀態）。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            result = referral.add_contact(conn, resume_id, referral_id, body.channel, body.result, body.note, user.id)
+        except FlowError as err:
+            conn.rollback()
+            raise _flow_error(err) from None
+        log_access(conn, "referral_contact", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        conn.commit()
+    return result
+
+
+@router.post("/{resume_id}/referrals/{referral_id}/convert")
+def convert_referral(
+    resume_id: int,
+    referral_id: int,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """轉介成立（求職者同意後才能執行）：建立目標職缺的新履歷，原履歷結案為「已轉介」。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            result = referral.convert(conn, resume_id, referral_id, user.id)
+        except FlowError as err:
+            conn.rollback()
+            raise _flow_error(err) from None
+        log_access(conn, "referral_create", user_id=user.id, target_type="resume",
+                   target_id=int(result["converted_resume_id"]), ip=_client_ip(request))
+        conn.commit()
+    return result

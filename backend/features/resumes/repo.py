@@ -1,9 +1,13 @@
 # 履歷查詢（SQL 集中在這裡；資料表欄位改名時只需要改這個檔案）
 #
-# 改版後（migration 0010–0015）：
-#   - 配對結果 match_result（待確認、符合、不符合）與流程階段 stage 是兩個欄位。
-#   - 結案是獨立旗標 closed_at，不是狀態。P03 預設只列未結案；「包含已結案」與「僅已結案」用 closed 參數。
-#   - 預設只顯示近三個月的投遞（由 router 傳入 since）；有指定收信日期範圍時以範圍為準。
+# 列表（P03）的規則：
+#   - 「投遞日期」＝投遞時間（applied_at），沒有投遞時間者用收信時間；篩選與排序都用它。
+#   - 篩選可多選（應徵職缺、來源管道、配對結果、流程狀態）；同一篩選內的多個值是「或」，不同篩選之間是「且」。
+#   - 「配對結果」：待確認、符合、不符合，以及「可轉介」。
+#   - 「流程狀態」與 P04 流程一致：待聯繫、已聯繫、已安排面試（只看未結案者），以及「結案」（所有結案原因）。
+#   - 「可轉介」＝不符合、未結案，且有其他開放職缺的必要條件全部符合（見 matching.referrable_ids）。
+#   - 結案以 closed_at 判斷，不看 stage：手動結案時 stage 會保留結案前的階段。
+#   - 預設只列未結案、近三個月的投遞；指定投遞日期範圍時以範圍為準。
 from __future__ import annotations
 
 import math
@@ -17,26 +21,36 @@ from .current_user import CurrentUser, scope_condition
 PAGE_SIZE = 20
 
 MATCH_RESULTS = ("待確認", "符合", "不符合")
+# 配對結果篩選的選項：三個配對結果，加上可轉介（不符合且可轉介，見 referrable_ids）
+MATCH_FILTERS = MATCH_RESULTS + ("可轉介",)
 STAGES = ("待聯繫", "已聯繫", "已安排面試", "錄取", "未錄取")
+# 流程狀態篩選的選項：三個開放階段，加上結案（包含錄取、未錄取與各種手動結案原因）
+OPEN_FLOW_STATUSES = ("待聯繫", "已聯繫", "已安排面試")
+CLOSED_FLOW_STATUS = "結案"
+FLOW_STATUSES = OPEN_FLOW_STATUSES + (CLOSED_FLOW_STATUS,)
 SOURCES = ("104", "111", "小雞上工", "內推", "自行投遞", "其他（待確認）")
 CLOSED_MODES = ("open", "all", "only")  # open：只列未結案（預設）；all：包含已結案；only：只列已結案
 
+# 投遞日期：有投遞時間者用投遞時間，否則用收信時間
+APPLIED = "COALESCE(v.applied_at, v.received_at)"
+
 # 排序欄位（網址 sort 參數）→ SQL 運算式
-# 「結果」依流程順序排：待確認、不符合、待聯繫、已聯繫、已安排面試、錄取、未錄取，不依字面
+# 流程狀態依流程順序排：待確認、不符合、待聯繫、已聯繫、已安排面試、錄取、未錄取，不依字面
 SORT_COLUMNS: dict[str, str] = {
-    "received_at": "v.received_at",
+    "applied": APPLIED,
     "name": "v.name",
     "job": "v.job_title",
     "source": "v.source",
-    "education": "v.school",
-    "experience": "v.experience_min_years",
-    "result": "CASE COALESCE(v.stage, v.match_result) "
-    "WHEN '待確認' THEN 0 WHEN '不符合' THEN 1 "
-    + " ".join(f"WHEN '{s}' THEN {i + 2}" for i, s in enumerate(STAGES))
-    + " END",
+    "match": "CASE v.match_result WHEN '待確認' THEN 0 WHEN '不符合' THEN 1 ELSE 2 END",
+    # 未進入流程：待確認在前、不符合次之；進入流程依階段順序；結案一律排最後
+    "status": "CASE WHEN v.closed_at IS NOT NULL THEN 9 "
+    "WHEN v.stage IS NULL THEN (CASE WHEN v.match_result = '待確認' THEN 0 ELSE 1 END) "
+    "WHEN v.stage = '待聯繫' THEN 2 WHEN v.stage = '已聯繫' THEN 3 ELSE 4 END",
+    # 待處理天數：等得越久越前面（投遞越早越前面）；sort=waiting 時方向與投遞日期相反
+    "waiting": APPLIED,
     "recruiter": "v.recruiter",
 }
-DEFAULT_SORT = "received_at"
+DEFAULT_SORT = "applied"
 DEFAULT_ORDER = "desc"
 
 UNCLASSIFIED = "unclassified"
@@ -45,14 +59,14 @@ UNCLASSIFIED = "unclassified"
 @dataclass(frozen=True)
 class ResumeListFilters:
     q: str | None = None
-    job: int | str | None = None  # 職缺 id，或 UNCLASSIFIED
-    source: str | None = None
-    match_result: str | None = None
-    stage: str | None = None
+    jobs: tuple[str, ...] = ()  # 職缺 id（字串），或 UNCLASSIFIED
+    sources: tuple[str, ...] = ()
+    match_results: tuple[str, ...] = ()
+    statuses: tuple[str, ...] = ()  # 流程狀態（見 FLOW_STATUSES）
     closed: str = "open"  # open／all／only，見 CLOSED_MODES
-    received_from: str | None = None  # YYYY-MM-DD
-    received_to: str | None = None  # YYYY-MM-DD，含當天
-    since: str | None = None  # 預設下界（近三個月）；只在沒有指定收信日期時使用
+    received_from: str | None = None  # 投遞日期起，YYYY-MM-DD
+    received_to: str | None = None  # 投遞日期迄，YYYY-MM-DD，含當天
+    since: str | None = None  # 預設下界（近三個月）；只在沒有指定投遞日期時使用
     exp_min: int | None = None
     exp_max: int | None = None
     parse_failed: bool = False
@@ -77,7 +91,25 @@ def _to_iso(taipei_time: str | None) -> str | None:
     return taipei_time.replace(" ", "T") + "+08:00"
 
 
-def _where(user: CurrentUser, f: ResumeListFilters) -> tuple[str, list[object]]:
+def _in(column: str, values: tuple) -> tuple[str, list]:
+    marks = ",".join("?" for _ in values)
+    return f"{column} IN ({marks})", list(values)
+
+
+def referrable_resume_ids(conn: sqlite3.Connection, user: CurrentUser) -> list[int]:
+    """目前使用者看得到、可轉介的履歷（不符合、未結案、有其他開放職缺的必要條件全部符合）。"""
+    from backend.features.resumes.matching import referrable_ids
+
+    scope_sql, scope_params = scope_condition(user, "v")
+    rows = conn.execute(
+        f"SELECT v.id FROM v_resume_base v WHERE {scope_sql} AND v.closed_at IS NULL"
+        " AND v.match_result = '不符合' AND v.job_id IS NOT NULL",
+        scope_params,
+    ).fetchall()
+    return sorted(referrable_ids(conn, [r["id"] for r in rows]))
+
+
+def _where(conn: sqlite3.Connection, user: CurrentUser, f: ResumeListFilters) -> tuple[str, list[object]]:
     scope_sql, params = scope_condition(user, "v")
     conditions = [scope_sql]
 
@@ -93,28 +125,58 @@ def _where(user: CurrentUser, f: ResumeListFilters) -> tuple[str, list[object]]:
             " OR v.skills LIKE ? ESCAPE '\\' OR v.school LIKE ? ESCAPE '\\')"
         )
         params += [like, like, like, like]
-    if f.job == UNCLASSIFIED:
-        conditions.append("v.job_id IS NULL")
-    elif f.job is not None:
-        conditions.append("v.job_id = ?")
-        params.append(f.job)
-    if f.source:
-        conditions.append("v.source = ?")
-        params.append(f.source)
-    if f.match_result:
-        conditions.append("v.match_result = ?")
-        params.append(f.match_result)
-    if f.stage:
-        conditions.append("v.stage = ?")
-        params.append(f.stage)
+    if f.jobs:
+        ids = tuple(int(j) for j in f.jobs if j != UNCLASSIFIED)
+        parts, values = [], []
+        if UNCLASSIFIED in f.jobs:
+            parts.append("v.job_id IS NULL")
+        if ids:
+            clause, vals = _in("v.job_id", ids)
+            parts.append(clause)
+            values += vals
+        conditions.append("(" + " OR ".join(parts) + ")")
+        params += values
+    if f.sources:
+        clause, vals = _in("v.source", f.sources)
+        conditions.append(clause)
+        params += vals
+    if f.match_results:
+        parts: list[str] = []
+        values: list[object] = []
+        plain = tuple(m for m in f.match_results if m in MATCH_RESULTS)
+        if plain:
+            clause, vals = _in("v.match_result", plain)
+            parts.append(clause)
+            values += vals
+        if "可轉介" in f.match_results:
+            ids = referrable_resume_ids(conn, user)
+            if ids:
+                clause, vals = _in("v.id", tuple(ids))
+                parts.append(clause)
+                values += vals
+        conditions.append("(" + " OR ".join(parts) + ")" if parts else "0 = 1")
+        params += values
+    if f.statuses:
+        parts = []
+        values = []
+        open_stages = tuple(s for s in f.statuses if s in OPEN_FLOW_STATUSES)
+        if open_stages:
+            # 開放階段只看未結案者：手動結案時 stage 會保留，不能只看 stage
+            clause, vals = _in("v.stage", open_stages)
+            parts.append(f"(v.closed_at IS NULL AND {clause})")
+            values += vals
+        if CLOSED_FLOW_STATUS in f.statuses:
+            parts.append("v.closed_at IS NOT NULL")
+        conditions.append("(" + " OR ".join(parts) + ")")
+        params += values
     if f.received_from:
-        conditions.append("v.received_at >= ?")
+        conditions.append(f"{APPLIED} >= ?")
         params.append(f"{f.received_from} 00:00:00")
     elif f.since:
-        conditions.append("v.received_at >= ?")
+        conditions.append(f"{APPLIED} >= ?")
         params.append(f"{f.since} 00:00:00")
     if f.received_to:
-        conditions.append("v.received_at < date(?, '+1 day')")
+        conditions.append(f"{APPLIED} < date(?, '+1 day')")
         params.append(f.received_to)
     if f.exp_min is not None or f.exp_max is not None:
         # 有年資條件時，年資未解析的不出現
@@ -134,6 +196,9 @@ def _where(user: CurrentUser, f: ResumeListFilters) -> tuple[str, list[object]]:
 def _order_by(sort: str, order: str) -> str:
     column = SORT_COLUMNS[sort]
     direction = "ASC" if order == "asc" else "DESC"
+    if sort == "waiting":
+        # 待處理天數：desc ＝ 等最久（投遞最早）在前，與投遞日期的方向相反
+        direction = "ASC" if order == "desc" else "DESC"
     # 空值一律排最後；同值時依 id 讓順序固定（上一份／下一份需要穩定順序）
     return f"({column}) IS NULL, {column} {direction}, v.id {direction}"
 
@@ -210,11 +275,9 @@ def list_resumes(
     page_size: int = PAGE_SIZE,
 ) -> ResumeListPage:
     """P03 列表；filters.closed 決定是否包含已結案。每頁 20 筆。"""
-    where_sql, params = _where(user, filters)
+    where_sql, params = _where(conn, user, filters)
 
-    total = conn.execute(
-        f"SELECT count(*) FROM v_resume_base v WHERE {where_sql}", params
-    ).fetchone()[0]
+    total = conn.execute(f"SELECT count(*) FROM v_resume_base v WHERE {where_sql}", params).fetchone()[0]
 
     # 頁碼超出範圍時改到最後一頁
     last_page = max(1, math.ceil(total / page_size))
@@ -222,7 +285,7 @@ def list_resumes(
 
     rows = conn.execute(
         f"""
-        SELECT v.id, v.received_at, v.name, v.job_id, v.job_title, v.source,
+        SELECT v.id, v.received_at, {APPLIED} AS applied_at, v.name, v.job_id, v.job_title, v.source,
                v.school, v.major, v.degree, v.experience_range, v.origin,
                v.match_result, v.stage, v.closed_at, v.close_reason,
                v.recruiter, v.parse_failed, v.needs_manual_fill, v.is_read
@@ -234,11 +297,19 @@ def list_resumes(
         [*params, page_size, (page - 1) * page_size],
     ).fetchall()
 
+    from backend.features.resumes.matching import referrable_ids
+
     summaries = condition_summaries(conn, [r["id"] for r in rows])
+    # 配對結果「可轉介」：只有不符合且未結案者需要判定
+    referrable = set(
+        referrable_ids(conn, [r["id"] for r in rows if r["match_result"] == "不符合" and r["closed_at"] is None])
+    )
     items = [
         {
             "id": r["id"],
             "condition_summary": summaries.get(r["id"], ""),
+            "referrable": r["id"] in referrable,
+            "applied_at": _to_iso(r["applied_at"]),
             "received_at": _to_iso(r["received_at"]),
             "name": r["name"],
             "job_id": r["job_id"],
@@ -275,7 +346,7 @@ def neighbor_ids(
 
     目前這份即使已不符合篩選條件（例如剛結案），也放回同一個排序中定位，前後一筆照樣可用。
     """
-    where_sql, params = _where(user, filters)
+    where_sql, params = _where(conn, user, filters)
     scope_sql, scope_params = scope_condition(user, "v")
     rows = conn.execute(
         f"""

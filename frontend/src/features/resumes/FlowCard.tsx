@@ -1,4 +1,4 @@
-// P04 流程：長條時間軸（待聯繫 → 已聯繫 → 已安排面試 → 錄取／未錄取）、更換流程、結案、還原、人工審核
+// P04 流程：長條時間軸（待聯繫 → 已聯繫 → 已安排面試 → 結案）、更換流程、結案、還原、人工審核
 import { Button, Dropdown, Input, Modal, Select, Space, Tag, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -20,12 +20,14 @@ import { formatDateTime } from '../../lib/format';
 
 type Dialog = { kind: 'stage'; stage: ResumeStage } | { kind: 'close' } | { kind: 'review' } | null;
 
+// 最後一段是「結案」：錄取或未錄取都會結案，時間與原因顯示在段落下方
 const SEGMENTS: { label: string; stages: ResumeStage[] }[] = [
   { label: '待聯繫', stages: ['待聯繫'] },
   { label: '已聯繫', stages: ['已聯繫'] },
   { label: '已安排面試', stages: ['已安排面試'] },
-  { label: '錄取 / 未錄取', stages: ['錄取', '未錄取'] },
+  { label: '結案', stages: ['錄取', '未錄取'] },
 ];
+const CLOSE_INDEX = SEGMENTS.length - 1;
 const OPEN_ORDER: Partial<Record<ResumeStage, number>> = { 待聯繫: 0, 已聯繫: 1, 已安排面試: 2 };
 
 function errorText(error: unknown): string {
@@ -39,41 +41,49 @@ function isBackward(from: ResumeStage, to: ResumeStage): boolean {
   return a !== undefined && b !== undefined && b < a;
 }
 
-const SOURCE_TEXT: Record<NonNullable<StageEntry['source']>, string> = { 手動: '手動', 批次: '批次', 系統: '系統' };
+/** 同一段有多個階段時，取實際進入的那一個（最近一次）的進入時間 */
+function enteredAt(timeline: StageEntry[], stages: ResumeStage[]): string | null {
+  const entries = timeline.filter((t) => stages.includes(t.stage) && t.entered_at !== null);
+  const latest = entries.sort((a, b) => (b.entered_at ?? '').localeCompare(a.entered_at ?? ''))[0];
+  return latest?.entered_at ?? null;
+}
 
-function Segment({ label, stages, state, timeline }: {
+function Segment({ label, state, lines, closed }: {
   label: string;
-  stages: ResumeStage[];
+  /** 已結案：整條流程灰階，段落之間用白線分開 */
+  closed: boolean;
   /** 相對於目前階段：done 已經過、current 目前、future 尚未到達 */
   state: 'done' | 'current' | 'future';
-  timeline: StageEntry[];
+  /** 段落下方的文字（時間、原因）；沒有時留白保持等高 */
+  lines: string[];
 }) {
-  // 同一段有多個階段時，取實際進入的那一個（最近一次）
-  const entries = timeline.filter((t) => stages.includes(t.stage) && t.entered_at !== null);
-  const entry = entries.sort((a, b) => (b.entered_at ?? '').localeCompare(a.entered_at ?? ''))[0];
+  // 完成的階段反灰（像是已經過的）；目前位置藍色；尚未到達不上色
   const palette =
     state === 'current'
       ? { background: '#1d4ed8', color: '#fff' }
       : state === 'done'
-        ? { background: '#e3f5ea', color: '#17633a' }
-        : { background: '#f5f6f8', color: '#9aa3af' };
+        ? { background: '#e5e7eb', color: '#6b7280' }
+        : closed
+          ? { background: '#f3f4f6', color: '#b0b6c0' }
+          : { background: '#fff', color: '#9aa3af' };
+  const shown = lines.length > 0 ? lines : ['\u00a0'];
   return (
     <div
       style={{
         flex: 1,
         padding: '10px 8px',
         textAlign: 'center',
-        borderRight: '1px solid #e3e6eb',
+        borderRight: closed ? '3px solid #fff' : '1px solid #e3e6eb',
         minWidth: 0,
         ...palette,
       }}
     >
       <div style={{ fontWeight: 600 }}>{label}</div>
-      <div style={{ fontSize: 12, opacity: 0.9 }}>
-        {state !== 'future' && entry !== undefined && entry.entered_at !== null
-          ? `${formatDateTime(entry.entered_at)}・${SOURCE_TEXT[entry.source ?? '系統']}`
-          : '\u00a0'}
-      </div>
+      {shown.map((line, i) => (
+        <div key={i} style={{ fontSize: 12, opacity: 0.9 }}>
+          {line}
+        </div>
+      ))}
     </div>
   );
 }
@@ -142,8 +152,18 @@ export function FlowCard({
     })),
   };
 
+  // 右上角：已結案顯示紅色標籤與還原；未結案且符合者才有更換流程與結案
   const headerAction =
-    r.match_result === '符合' && r.closed_at === null ? (
+    r.closed_at !== null ? (
+      <Space size={8}>
+        <Tag color="red">已結案</Tag>
+        {detail.can_restore ? (
+          <Button size="small" loading={restore.isPending} onClick={() => restore.mutate()}>
+            還原
+          </Button>
+        ) : null}
+      </Space>
+    ) : r.match_result === '符合' ? (
       <Space size={8}>
         {detail.allowed_stages.length > 0 ? (
           <Dropdown menu={menu} trigger={['click']}>
@@ -162,7 +182,7 @@ export function FlowCard({
     <>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8, minHeight: 24 }}>{headerAction}</div>
 
-      {r.match_result === '待確認' ? (
+      {r.match_result === '待確認' && r.closed_at === null ? (
         <Space direction="vertical" size={8} style={{ width: '100%', marginBottom: 8 }}>
           <Typography.Text type="secondary">待人工審核後才能進入流程；條件審核請見上方「媒合結果」。</Typography.Text>
           {detail.match_results.length === 0 ? (
@@ -172,25 +192,33 @@ export function FlowCard({
           ) : null}
         </Space>
       ) : null}
-      {r.match_result === '不符合' ? (
+      {r.match_result === '不符合' && r.closed_at === null ? (
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
           不符合者不進入流程，只能建立轉介或結案。
         </Typography.Text>
       ) : null}
       <div style={{ display: 'flex', border: '1px solid #e3e6eb', borderRadius: 8, overflow: 'hidden', opacity: r.match_result === '符合' ? 1 : 0.6 }}>
         {SEGMENTS.map((seg, index) => {
-          const currentIndex = SEGMENTS.findIndex((x) => r.stage !== null && x.stages.includes(r.stage));
-          const state: 'done' | 'current' | 'future' =
-            currentIndex < 0 ? 'future' : index === currentIndex ? 'current' : index < currentIndex ? 'done' : 'future';
-          return (
-            <Segment
-              key={seg.label}
-              label={seg.label}
-              stages={seg.stages}
-              state={state}
-              timeline={detail.stage_timeline}
-            />
-          );
+          const stageIndex = r.stage === null ? -1 : SEGMENTS.findIndex((x) => x.stages.includes(r.stage as ResumeStage));
+          let state: 'done' | 'current' | 'future';
+          if (r.closed_at !== null) {
+            // 已結案：整條流程反灰；到達過的階段深一點，未到達的淺一點，段落之間留白線保留階段感
+            state = index === CLOSE_INDEX || index <= stageIndex ? 'done' : 'future';
+          } else if (stageIndex < 0) {
+            state = 'future';
+          } else {
+            state = index === stageIndex ? 'current' : index < stageIndex ? 'done' : 'future';
+          }
+          let lines: string[] = [];
+          if (state !== 'future') {
+            if (index === CLOSE_INDEX) {
+              lines = r.closed_at !== null ? [formatDateTime(r.closed_at), r.close_reason ?? '—'] : [];
+            } else {
+              const at = enteredAt(detail.stage_timeline, seg.stages);
+              lines = at === null ? [] : [formatDateTime(at)];
+            }
+          }
+          return <Segment key={seg.label} label={seg.label} state={state} lines={lines} closed={r.closed_at !== null} />;
         })}
       </div>
 
@@ -198,20 +226,6 @@ export function FlowCard({
         <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
           可以往返待聯繫、已聯繫、已安排面試；改為錄取或未錄取會同時結案。往回移動需要填寫原因。
         </Typography.Text>
-      ) : null}
-
-      {r.closed_at !== null ? (
-        <Space size={8} wrap style={{ marginTop: 12 }}>
-          <Tag>已結案</Tag>
-          <Typography.Text type="secondary">
-            {formatDateTime(r.closed_at)}・{r.close_reason ?? '—'}
-          </Typography.Text>
-          {detail.can_restore ? (
-            <Button size="small" loading={restore.isPending} onClick={() => restore.mutate()}>
-              還原
-            </Button>
-          ) : null}
-        </Space>
       ) : null}
 
       <Modal

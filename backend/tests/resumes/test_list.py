@@ -117,6 +117,8 @@ def test_item_fields(client: TestClient, add_resume: ResumeFactory) -> None:
     assert item == {
         "id": rid,
         "condition_summary": "",
+        "referrable": False,
+        "applied_at": "2026-12-03T09:12:00+08:00",
         "received_at": "2026-12-03T09:12:00+08:00",
         "name": "陳怡君",
         "job_id": JOB_A,
@@ -174,10 +176,10 @@ def test_default_sort_newest_first(client: TestClient, add_resume: ResumeFactory
 
 
 def test_sort_puts_unparsed_last(client: TestClient, add_resume: ResumeFactory) -> None:
-    unparsed = add_resume(experience_min_years=None)
-    three = add_resume(experience_min_years=3)
-    one = add_resume(experience_min_years=1)
-    assert ids(client, sort="experience", order="asc") == [one, three, unparsed]
+    unparsed = add_resume(source=None)
+    alpha = add_resume(source="104")
+    beta = add_resume(source="111")
+    assert ids(client, sort="source", order="asc") == [alpha, beta, unparsed]
 
 
 def test_sort_result_follows_flow_order(client: TestClient, add_resume: ResumeFactory) -> None:
@@ -185,7 +187,7 @@ def test_sort_result_follows_flow_order(client: TestClient, add_resume: ResumeFa
     rejected = add_resume(match_result="不符合")
     contacted = add_resume(match_result="符合", stage="待聯繫")
     interview = add_resume(match_result="符合", stage="已安排面試")
-    assert ids(client, sort="result", order="asc") == [waiting, rejected, contacted, interview]
+    assert ids(client, sort="status", order="asc") == [waiting, rejected, contacted, interview]
 
 
 # ---------- 搜尋與篩選 ----------
@@ -218,11 +220,32 @@ def test_filter_job_and_unclassified(client: TestClient, add_resume: ResumeFacto
     assert ids(client, job="unclassified") == [u]
 
 
-def test_filter_source_and_match_and_stage(client: TestClient, add_resume: ResumeFactory) -> None:
+def test_filter_source_and_match_and_status(client: TestClient, add_resume: ResumeFactory) -> None:
     a = add_resume(source="內推", match_result="符合", stage="已安排面試")
     add_resume(source="內推", match_result="待確認")
     add_resume(source="111", match_result="符合", stage="已安排面試")
-    assert ids(client, source="內推", match_result="符合", stage="已安排面試") == [a]
+    assert ids(client, source="內推", match_result="符合", status=["已安排面試"]) == [a]
+
+
+def test_status_open_stages_exclude_closed_and_closed_covers_all_reasons(
+    client: TestClient, add_resume: ResumeFactory
+) -> None:
+    # 手動結案時 stage 會保留（pre_close_stage），流程狀態要以 closed_at 判斷
+    open_contacted = add_resume(match_result="符合", stage="已聯繫")
+    closed_manual = add_resume(
+        match_result="符合", stage="待聯繫", closed_at="2026-12-05 10:00:00",
+        close_reason="未回覆", pre_close_match_result="符合", pre_close_stage="待聯繫",
+    )
+    closed_hired = add_resume(match_result="符合", stage="錄取", closed_at="2026-12-06 10:00:00",
+                              close_reason="已錄取", pre_close_match_result="符合", pre_close_stage="已安排面試")
+    assert ids(client, status=["待聯繫"], closed="all") == []
+    assert ids(client, status=["已聯繫"], closed="all") == [open_contacted]
+    assert set(ids(client, status=["結案"])) == {closed_manual, closed_hired}
+
+
+def test_match_result_referrable_filter(client: TestClient, add_resume: ResumeFactory) -> None:
+    add_resume(match_result="不符合")
+    assert ids(client, match_result=["可轉介"]) == []
 
 
 def test_filter_received_date_includes_whole_end_day(client: TestClient, add_resume: ResumeFactory) -> None:
@@ -245,10 +268,11 @@ def test_filter_parse_failed(client: TestClient, add_resume: ResumeFactory) -> N
 def test_invalid_params(client: TestClient) -> None:
     cases = [
         ({"match_result": "通過"}, "INVALID_MATCH_RESULT"),
-        ({"stage": "面試中"}, "INVALID_STAGE"),
+        ({"status": "錄取中"}, "INVALID_STATUS"),
+        ({"match_result": ["通過"]}, "INVALID_MATCH_RESULT"),
         ({"closed": "maybe"}, "INVALID_CLOSED"),
         ({"source": "A 人力銀行"}, "INVALID_SOURCE"),
-        ({"sort": "status"}, "INVALID_SORT"),
+        ({"sort": "education"}, "INVALID_SORT"),
         ({"received_from": "2026-12-08", "received_to": "2026-12-01"}, "INVALID_DATE_RANGE"),
     ]
     for params, code in cases:
@@ -256,10 +280,7 @@ def test_invalid_params(client: TestClient) -> None:
         assert res.status_code == 400 and res.json()["code"] == code, params
 
 
-def test_referrable_tab_is_unclosed_not_matched(client: TestClient, add_resume: ResumeFactory) -> None:
-    referrable = add_resume(match_result="不符合")
-    add_resume(match_result="不符合", closed_at=_days_ago(1), close_reason="其他", closed_by=ADMIN,
-               pre_close_match_result="不符合")
-    add_resume(match_result="符合", stage="待聯繫")
-    assert ids(client, match_result="referrable") == [referrable]
-    assert set(ids(client, closed="all", match_result="不符合")) == {referrable, referrable + 1}
+def test_referrable_needs_another_open_job_that_fits(client: TestClient, add_resume: ResumeFactory) -> None:
+    # 沒有其他開放職缺可以符合 → 不可轉介（可轉介需要另一個職缺的必要條件全部符合）
+    add_resume(match_result="不符合")
+    assert ids(client, match_result=["可轉介"]) == []

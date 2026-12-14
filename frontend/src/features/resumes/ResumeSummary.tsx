@@ -1,16 +1,21 @@
 // P04 摘要：姓名、應徵職缺、配對結果、流程階段、結案狀態、轉介來源
-import { Alert, Space, Tag, Typography } from 'antd';
+import { Space, Tag, Typography } from 'antd';
 import { Link } from 'react-router-dom';
 import type { MatchResult, ResumeDetail, ResumeStage } from '../../api/resumes';
-import { formatDateTime } from '../../lib/format';
 
 function formatId(id: number): string {
   return String(id).padStart(4, '0');
 }
 
-export function matchTag(result: MatchResult) {
+/** 配對結果標籤；不符合且可轉介時再加一個「可轉介」標籤 */
+export function matchTag(result: MatchResult, referrable = false) {
   const color = result === '符合' ? 'green' : result === '不符合' ? 'red' : 'gold';
-  return <Tag color={color}>{result}</Tag>;
+  return (
+    <>
+      <Tag color={color}>{result}</Tag>
+      {referrable ? <Tag color="cyan">可轉介</Tag> : null}
+    </>
+  );
 }
 
 export function stageTag(stage: ResumeStage | null) {
@@ -21,22 +26,23 @@ export function ResumeSummary({ detail, search }: { detail: ResumeDetail; search
   const r = detail.resume;
   return (
     <div style={{ marginBottom: 16 }}>
-      {r.closed_at !== null ? (
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 12 }}
-          message={`已結案（${r.close_reason ?? '—'}）`}
-          description={`結案時間：${formatDateTime(r.closed_at)}。結案不改變配對結果與流程階段；要改流程請先還原。`}
-        />
-      ) : null}
       <Space size={12} wrap align="center">
         <Typography.Title level={3} style={{ margin: 0 }}>
           {r.name ?? '未解析'}
         </Typography.Title>
-        {matchTag(r.match_result)}
-        {stageTag(r.stage)}
-        {r.origin === '轉介' ? <Tag color="purple">轉介來的</Tag> : null}
+        {/* 已結案：只顯示結案與原因，其他狀態標籤隱藏；還原後才會再顯示 */}
+        {r.closed_at !== null ? (
+          <>
+            <Tag color="red">已結案</Tag>
+            <Tag color="default">{r.close_reason ?? '—'}</Tag>
+          </>
+        ) : (
+          <>
+            {matchTag(r.match_result, detail.referrable)}
+            {stageTag(r.stage)}
+          </>
+        )}
+        {r.origin === '轉介' ? <Tag color="purple">經由轉介</Tag> : null}
       </Space>
       <div style={{ marginTop: 6 }}>
         <Typography.Text type="secondary">
