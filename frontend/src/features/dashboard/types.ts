@@ -10,8 +10,8 @@ export interface DashboardCards {
 export interface TrendWeek {
   start: string; // YYYY-MM-DD（台北時間）
   end: string;
-  count: number;
-  current: boolean; // 是否為本週（尚未結束）
+  count: number | null; // null = 尚未到達的期間（留空）
+  current: boolean; // 是否包含今天（尚未結束）
 }
 
 export interface Period {
@@ -65,6 +65,19 @@ export interface SourceReport {
   by_source: SourceRow[];
 }
 
+export interface CloseReason {
+  key: string; // 資料值，例如 已錄取
+  label: string; // 畫面名稱，例如 錄取
+  count: number;
+}
+
+export interface CrossCell extends FunnelCounts {
+  job_id: number | null;
+  title: string;
+  source: string;
+  rates: StageRates;
+}
+
 export interface WeekSummary {
   received: number;
   parse_failed: number;
@@ -79,7 +92,7 @@ export interface WeeklyReport {
   previous_period: Period | null;
   summary: WeekSummary;
   previous_summary: WeekSummary | null;
-  close_reasons: LabelCount[];
+  close_reasons: CloseReason[];
   status_counts: LabelCount[];
   funnel: {
     total: FunnelTotal;
@@ -87,6 +100,7 @@ export interface WeeklyReport {
   };
   previous_funnel: { total: FunnelTotal } | null;
   sources: SourceReport;
+  cross: { cells: CrossCell[] };
   /** 資料時間（台北時間 YYYY-MM-DD HH:MM）；各狀態人數為此時的目前狀態 */
   generated_at: string;
 }

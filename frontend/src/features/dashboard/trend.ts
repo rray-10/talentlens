@@ -1,4 +1,4 @@
-// 收件趨勢的日期與分桶工具（純函式，不呼叫 API）。
+// 收件趨勢的日期範圍工具（純函式，不呼叫 API）。分桶由後端計算。
 // 所有日期為台北時間的 YYYY-MM-DD（含起迄）。短區間按週、長區間按月，時間軸連續。
 import type { DateRange } from './types';
 
@@ -14,8 +14,6 @@ export interface Bucket {
 }
 
 const DAY_MS = 86_400_000;
-/** 示意資料的起始日：此日之前沒有資料，曲線留空 */
-export const MOCK_DATA_START = '2025-06-01';
 
 const toUtc = (iso: string): number => {
   const [y, m, d] = iso.split('-').map(Number);
@@ -60,23 +58,6 @@ export function rangeForPreset(preset: TrendPreset, today: string, custom: DateR
   return { range: custom, granularity: spanDays(custom) <= 92 ? 'week' : 'month' };
 }
 
-/** 把範圍切成連續的週或月；最後一段截在迄日。 */
-export function makeBuckets(range: DateRange, granularity: Granularity, today: string): Omit<Bucket, 'count'>[] {
-  const out: Omit<Bucket, 'count'>[] = [];
-  if (granularity === 'week') {
-    for (let s = range.start; s <= range.end; s = addDays(s, 7)) {
-      const e = addDays(s, 6) > range.end ? range.end : addDays(s, 6);
-      out.push({ start: s, end: e, current: s <= today && today <= e });
-    }
-  } else {
-    for (let s = monthStart(range.start); s <= range.end; s = addMonths(s, 1)) {
-      const e = monthEnd(s);
-      out.push({ start: s, end: e, current: s <= today && today <= e });
-    }
-  }
-  return out;
-}
-
 /** 比較期範圍：去年同期（整段往前一年）或自訂起日（以本期等長）。 */
 export function compareRangeFor(mode: CompareMode, range: DateRange, customStart: string): DateRange | null {
   if (mode === 'off') return null;
@@ -86,10 +67,3 @@ export function compareRangeFor(mode: CompareMode, range: DateRange, customStart
   return { start: customStart, end: addDays(customStart, spanDays(range) - 1) };
 }
 
-/** 示意資料：依職缺與期間產生穩定的數字（同一條件每次都一樣）。 */
-export function mockCount(bucketStart: string, key: string): number | null {
-  if (bucketStart < MOCK_DATA_START) return null;
-  let h = 0;
-  for (const ch of `${key}|${bucketStart}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return h % 9;
-}

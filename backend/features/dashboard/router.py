@@ -17,12 +17,20 @@ from urllib.parse import quote
 
 from backend.db import get_conn
 
+from backend.core.deps import get_current_user
+
 from ..common.errors import AppError
-from ..common.session import current_user_id
 from .pdf import render_report_pdf
-from .service import Period, cards, report, taipei_today, visible_jobs, weekly_trend
+from .service import Period, cards, report, taipei_today, trend_range, visible_jobs, weekly_trend
 
 router = APIRouter(prefix="/dashboard", tags=["首頁統計"])
+
+
+def current_user_id(request: Request) -> int:
+    """登入驗證仍由核心的 get_current_user 負責；這裡自己開連線並直接呼叫，
+    避開 get_db generator 依賴在不同執行緒之間傳遞 SQLite 連線（見 docs 的平台問題說明）。"""
+    with closing(get_conn(request.app.state.db_path)) as conn:
+        return get_current_user(request, conn).id
 
 
 def get_today() -> date:
@@ -56,6 +64,23 @@ def get_trend(
     with closing(get_conn(request.app.state.db_path)) as conn:
         try:
             return weekly_trend(conn, user_id, today, job_ids)
+        except AppError as exc:
+            _raise(exc)
+
+
+@router.get("/trend/range")
+def get_trend_range(
+    request: Request,
+    start: date,
+    end: date,
+    granularity: str = Query(default="week", pattern="^(week|month)$"),
+    job_ids: Optional[List[int]] = Query(default=None),
+    user_id: int = Depends(current_user_id),
+    today: date = Depends(get_today),
+) -> list:
+    with closing(get_conn(request.app.state.db_path)) as conn:
+        try:
+            return trend_range(conn, user_id, today, start, end, granularity, job_ids)
         except AppError as exc:
             _raise(exc)
 

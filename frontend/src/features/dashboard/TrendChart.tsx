@@ -1,24 +1,32 @@
 // 收件趨勢：期間（近四週／近半年／近一年／自訂）、職缺（全部或單一）、比較（關閉／去年同期／自訂起日）。
 // 本期實線、比較期虛線；同一個提示框顯示兩期各自的日期與收件數。尚未結束的週或月標記「統計中」，沒有資料的點留空。
 import { useEffect, useId, useRef, useState } from 'react';
-import { Card, Input, Select, Space, Typography } from 'antd';
+import { Button, Card, Input, Select, Space, Typography } from 'antd';
 import type { Bucket, CompareMode, Granularity, TrendPreset } from './trend';
 import type { DateRange, JobOption } from './types';
 
 export interface TrendControls {
   preset: TrendPreset;
   custom: DateRange;
-  jobId: number | null;
+  jobIds: number[];
   compareMode: CompareMode;
   compareStart: string;
+}
+
+export interface TrendSeries {
+  key: string;
+  label: string;
+  color: string; // CSS 顏色，例如 var(--tl-series-0)
+  current: Bucket[];
+  compare: Bucket[] | null;
 }
 
 export interface TrendChartProps {
   controls: TrendControls;
   onControlsChange: (patch: Partial<TrendControls>) => void;
   jobs: JobOption[];
-  current: Bucket[];
-  compare: Bucket[] | null;
+  /** 每條線：未選職缺或單一職缺時只有一條（總計）；多選時每個職缺一條 */
+  series: TrendSeries[];
   granularity: Granularity;
   /** 比較期的實際起迄日文字，例如「2025/11/30–2025/12/06」 */
   compareText: string | null;
@@ -56,7 +64,10 @@ const rangeText = (b: Bucket | Pick<Bucket, 'start' | 'end'>, granularity: Granu
   granularity === 'month' ? monthLabel(b.start) : `${short(b.start)}–${short(b.end)}`;
 
 export function TrendChart(props: TrendChartProps) {
-  const { controls, onControlsChange, jobs, current, compare, granularity, compareText, mockNotice, error } = props;
+  const { controls, onControlsChange, jobs, series, granularity, compareText, mockNotice, error } = props;
+  const primary = series[0];
+  const current = primary?.current ?? [];
+  const single = series.length <= 1;
   const gradientId = useId();
   const [active, setActive] = useState<number | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -75,7 +86,7 @@ export function TrendChart(props: TrendChartProps) {
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
   const colW = plotW / columns;
-  const values = [...current, ...(compare ?? [])].map((b) => b.count ?? 0);
+  const values = series.flatMap((sr) => [...sr.current, ...(sr.compare ?? [])]).map((b) => b.count ?? 0);
   const yMax = niceMax(Math.max(0, ...values));
   const xOf = (i: number) => PAD.left + colW * (i + 0.5);
   const yOf = (count: number) => PAD.top + plotH * (1 - count / yMax);
@@ -95,12 +106,19 @@ export function TrendChart(props: TrendChartProps) {
     return d.trim();
   };
 
-  const activeCurrent = active !== null ? current[active] : undefined;
-  const activeCompare = active !== null && compare ? compare[active] : undefined;
-  const tipLines = [
-    activeCurrent && `本期 ${rangeText(activeCurrent, granularity)}${activeCurrent.current ? '（統計中）' : ''}：${activeCurrent.count ?? '—'} 筆`,
-    activeCompare && `比較 ${rangeText(activeCompare, granularity)}：${activeCompare.count ?? '—'} 筆`,
-  ].filter(Boolean) as string[];
+  const activeBucket = active !== null ? current[active] : undefined;
+  const tipLines: string[] = [];
+  if (active !== null) {
+    series.forEach((sr) => {
+      const b = sr.current[active];
+      if (b) tipLines.push(`${sr.label}：${b.count ?? '—'} 筆`);
+    });
+    if (activeBucket) tipLines.unshift(`本期 ${rangeText(activeBucket, granularity)}${activeBucket.current ? '（統計中）' : ''}`);
+    series.forEach((sr) => {
+      const b = sr.compare?.[active];
+      if (b) tipLines.push(`${sr.label} 比較期：${b.count ?? '—'} 筆`);
+    });
+  }
 
   return (
     <Card
@@ -168,16 +186,23 @@ export function TrendChart(props: TrendChartProps) {
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>職缺</Typography.Text>
             <div>
-              <Select
-                allowClear
-                showSearch
-                optionFilterProp="label"
-                style={{ width: 220 }}
-                placeholder="全部職缺"
-                value={controls.jobId ?? undefined}
-                onChange={(v: number | undefined) => onControlsChange({ jobId: v ?? null })}
-                options={jobs.map((j) => ({ label: j.title, value: j.id }))}
-              />
+              <Space.Compact>
+                <Select
+                  mode="multiple"
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ minWidth: 240 }}
+                  placeholder="全部職缺（總計）"
+                  value={controls.jobIds}
+                  onChange={(values: number[]) => onControlsChange({ jobIds: values })}
+                  options={jobs.map((j) => ({ label: j.title, value: j.id }))}
+                  maxTagCount={2}
+                  maxTagPlaceholder={(omitted) => `+${omitted.length}`}
+                />
+                <Button onClick={() => onControlsChange({ jobIds: [] })} disabled={controls.jobIds.length === 0}>
+                  清除
+                </Button>
+              </Space.Compact>
             </div>
           </div>
         </Space>
@@ -191,6 +216,17 @@ export function TrendChart(props: TrendChartProps) {
         )}
         {error && <Typography.Text type="danger">趨勢資料讀取失敗</Typography.Text>}
 
+        {!single && (
+          <Space size={16} wrap>
+            {series.map((sr) => (
+              <Space key={sr.key} size={6}>
+                <span aria-hidden="true" style={{ display: 'inline-block', width: 14, height: 3, borderRadius: 2, background: sr.color }} />
+                <Typography.Text style={{ fontSize: 13 }}>{sr.label}</Typography.Text>
+              </Space>
+            ))}
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>實線為本期，虛線為比較期</Typography.Text>
+          </Space>
+        )}
         <div ref={wrapRef} style={{ width: '100%' }}>
           <svg
             viewBox={`0 0 ${W} ${H}`}
@@ -219,16 +255,37 @@ export function TrendChart(props: TrendChartProps) {
               );
             })}
 
-            {/* 本期：淡面積漸層＋實線 */}
-            <path
-              d={`${pathOf(current)} L${xOf(current.length - 1)},${PAD.top + plotH} L${xOf(0)},${PAD.top + plotH} Z`}
-              fill={`url(#${gradientId})`}
-            />
-            <path d={pathOf(current)} fill="none" strokeWidth={1.5} strokeLinejoin="round" style={{ stroke: 'var(--tl-chart-line)' }} />
-            {/* 對比期間：虛線 */}
-            {compare && (
-              <path d={pathOf(compare)} fill="none" strokeWidth={1.25} strokeDasharray="5 4" style={{ stroke: 'var(--tl-muted)' }} />
+            {/* 單一線：淡面積漸層＋實線；多線：每條一色，本期實線、比較期虛線 */}
+            {single && (
+              <path
+                d={`${pathOf(current)} L${xOf(current.length - 1)},${PAD.top + plotH} L${xOf(0)},${PAD.top + plotH} Z`}
+                fill={`url(#${gradientId})`}
+              />
             )}
+            {series.map((sr) => (
+              <g key={`line-${sr.key}`} pointerEvents="none">
+                {sr.compare && (
+                  <path d={pathOf(sr.compare)} fill="none" strokeWidth={1.25} strokeDasharray="5 4" style={{ stroke: sr.color, opacity: single ? 1 : 0.7 }} />
+                )}
+                <path d={pathOf(sr.current)} fill="none" strokeWidth={single ? 1.5 : 2} strokeLinejoin="round" style={{ stroke: sr.color }} />
+                {single && sr.compare?.map((b, i) =>
+                  b.count === null ? null : (
+                    <g key={`cmp-${b.start}-${i}`}>
+                      <circle cx={xOf(i)} cy={yOf(b.count)} r={2.5} strokeWidth={1} style={{ fill: 'var(--tl-chart-panel)', stroke: 'var(--tl-muted)' }} />
+                      <text x={xOf(i)} y={yOf(b.count) + 14} textAnchor="middle" fontSize={FONT - 1} style={{ fill: 'var(--tl-muted)' }}>{b.count}</text>
+                    </g>
+                  ),
+                )}
+                {!single && sr.current.map((b, i) =>
+                  b.count === null ? null : (
+                    <g key={`pt-${sr.key}-${i}`}>
+                      <circle cx={xOf(i)} cy={yOf(b.count)} r={2.5} style={{ fill: sr.color }} />
+                      <text x={xOf(i)} y={yOf(b.count) - 7} textAnchor="middle" fontSize={FONT - 1} style={{ fill: sr.color }}>{b.count}</text>
+                    </g>
+                  ),
+                )}
+              </g>
+            ))}
 
             {current.map((b, i) => (
               <g
@@ -242,7 +299,7 @@ export function TrendChart(props: TrendChartProps) {
                 style={{ cursor: 'pointer', outline: 'none' }}
               >
                 <rect x={xOf(i) - colW / 2} y={PAD.top} width={colW} height={plotH} fill="transparent" />
-                {b.count !== null && (
+                {single && b.count !== null && (
                   <>
                     <circle
                       cx={xOf(i)}
@@ -266,11 +323,11 @@ export function TrendChart(props: TrendChartProps) {
               </g>
             ))}
 
-            {activeCurrent && tipLines.length > 0 && (
+            {activeBucket && tipLines.length > 0 && (
               <g pointerEvents="none">
                 {(() => {
                   const x = xOf(active ?? 0);
-                  const w = 210;
+                  const w = 240;
                   const h = 12 + tipLines.length * 18;
                   const left = Math.min(Math.max(PAD.left, x - w / 2), W - PAD.right - w);
                   return (

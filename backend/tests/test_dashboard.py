@@ -21,8 +21,10 @@ from backend.features.dashboard.service import (
     cards,
     funnel,
     report,
+    trend_range,
     weekly_trend,
 )
+from backend.features.dashboard.pdf import render_report_pdf
 
 SCHEMA = (Path(__file__).resolve().parent.parent / "schema.sql").read_text(encoding="utf-8")
 TODAY = date(2026, 12, 7)
@@ -136,6 +138,23 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual([w["count"] for w in weeks], [1, 0, 3, 1])  # 不含未分類的 6
 
     # ---- 週報 ----
+    def test_trend_range_future_buckets_are_empty_not_zero(self):
+        """趨勢：尚未到達的期間為 None（留空），已到達的期間才計數。"""
+        rows = trend_range(self.conn, 1, TODAY, date(2026, 11, 23), date(2026, 12, 20), "week")
+        self.assertEqual([r["start"] for r in rows], ["2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14"])
+        self.assertIsNotNone(rows[0]["count"])
+        self.assertIsNone(rows[3]["count"])  # 12/14 之後還沒到，今天是 12/07 所在週
+        self.assertTrue(rows[2]["current"])
+
+    def test_pdf_renders_with_and_without_compare(self):
+        """PDF 與畫面同一份 report()；對比關閉與開啟都要能產出。"""
+        off = report(self.conn, 1, LAST_WEEK)
+        pdf = render_report_pdf(off, exporter="測試", job_label="全部職缺", per_job=False)
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        on = report(self.conn, 1, LAST_WEEK, compare_mode="lastYear")
+        pdf = render_report_pdf(on, exporter="測試", job_label="全部職缺", per_job=True)
+        self.assertTrue(pdf.startswith(b"%PDF"))
+
     def test_report_summary_admin(self):
         r = report(self.conn, 1, LAST_WEEK)
         s = r["summary"]
@@ -143,7 +162,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(s["parse_failed"], 1)  # 6
         self.assertEqual(s["matched"], 2)  # 1,2
         self.assertEqual(s["closed"], 1)  # 1；5 是非應徵信，不計
-        self.assertEqual(r["close_reasons"], [{"label": "已錄取", "count": 1}])
+        reasons = {row["key"]: row for row in r["close_reasons"]}
+        self.assertEqual(len(r["close_reasons"]), 8)  # 固定八項，沒有資料的為 0
+        self.assertEqual(reasons["已錄取"]["count"], 1)
+        self.assertEqual(reasons["已錄取"]["label"], "錄取")
+        self.assertEqual(r["close_reasons"][0]["key"], "已錄取")  # 依筆數由高到低
 
     def test_report_status_counts_use_current_status(self):
         r = report(self.conn, 1, LAST_WEEK)
