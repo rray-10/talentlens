@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -39,10 +40,9 @@ MAX_RETRY = 3
 @dataclass
 class ImportResult:
     message_id: str
-    outcome: str  # 新增／重複投遞／已處理過／不支援的格式／處理失敗
+    outcome: str  # 新增／併入／已處理過／不支援的格式／處理失敗
     resume_id: int | None = None
     job_id: int | None = None
-    duplicate_of: int | None = None
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
     note: str | None = None  # 給 HR 看的說明，例如非應徵信的主旨、轉寄人
@@ -123,8 +123,25 @@ def match_job(conn: sqlite3.Connection, source: str, platform_title: str | None)
     return candidates.pop() if len(candidates) == 1 else None
 
 
-def _find_duplicate(conn: sqlite3.Connection, resume: ParsedResume, job_id: int | None) -> int | None:
-    """同一人投同一職缺：Email 或電話相同，且職缺相同（待指派時比平台職稱）。回傳最早那筆的 id。"""
+# 來源清單與資料庫 CHECK 一致（migration 0011）；其他來源一律歸為「其他（待確認）」
+PLATFORMS = ("104", "111", "小雞上工", "內推", "自行投遞", "其他（待確認）")
+# 解析器仍使用舊的平台名稱；寫入前統一轉成新的名稱（migration 0011 的對應相同）
+_LEGACY_SOURCES = {"A 人力銀行": "104", "B 人力銀行": "111", "C 打工平台": "小雞上工", "D 人才網": "其他（待確認）"}
+
+
+def normalize_source(source: str | None) -> str | None:
+    if source is None:
+        return None
+    if source in PLATFORMS:
+        return source
+    return _LEGACY_SOURCES.get(source, "其他（待確認）")
+
+
+def _find_same_person(conn: sqlite3.Connection, resume: ParsedResume, job_id: int | None) -> int | None:
+    """同一人投同一職缺：Email 或電話任一相符（同一職缺；待指派時比平台職稱）。回傳履歷 id。
+
+    同一人同一職缺只會有一筆履歷，之後的投遞記在 resume_deliveries。
+    """
     if not resume.email and not resume.phone:
         return None
     if job_id is not None:
@@ -132,7 +149,7 @@ def _find_duplicate(conn: sqlite3.Connection, resume: ParsedResume, job_id: int 
     else:
         job_clause, job_value = "job_id IS NULL AND platform_title = ?", resume.platform_title
     row = conn.execute(
-        f"SELECT id FROM resumes WHERE {job_clause} AND duplicate_of IS NULL "
+        f"SELECT id FROM resumes WHERE {job_clause} "
         "AND ((email IS NOT NULL AND email = ?) OR (phone IS NOT NULL AND phone = ?)) ORDER BY id LIMIT 1",
         (job_value, resume.email, resume.phone),
     ).fetchone()
@@ -149,7 +166,7 @@ _RESUME_COLUMNS = (
 
 def _insert_resume(
     conn: sqlite3.Connection, resume: ParsedResume, received_at: str, job_id: int | None,
-    duplicate_of: int | None, imported_by: int | None,
+    imported_by: int | None,
 ) -> int:
     values = {column: getattr(resume, column) for column in _RESUME_COLUMNS}
     for flag in ("salary_negotiable",):
@@ -157,10 +174,9 @@ def _insert_resume(
             values[flag] = int(values[flag])
     values.update(
         job_id=job_id,
-        duplicate_of=duplicate_of,
         received_at=received_at,
         completeness=None if resume.parse_failed else (
-            "部分" if resume.manual_fill or resume.source in ("C 打工平台", "D 人才網") else "完整"
+            "部分" if resume.manual_fill or resume.source in ("小雞上工", "其他（待確認）") else "完整"
         ),
         parse_failed=int(resume.parse_failed),
         needs_manual_fill=int(resume.source == "自行投遞" or resume.manual_fill or resume.parse_failed),
@@ -207,6 +223,98 @@ def _insert_raw_fields(conn: sqlite3.Connection, email_id: int, sections: dict[s
                 "INSERT INTO email_raw_fields (email_id, section, field, value, is_sensitive) VALUES (?,?,?,?,?)",
                 (email_id, section, key, value, int(path in sensitive)),
             )
+
+
+def _add_email(conn: sqlite3.Connection, resume_id: int, message_id: str, mail: RawEmail, raw_path: str,
+               imported_by: int | None) -> int:
+    cursor = conn.execute(
+        "INSERT INTO emails (resume_id, kind, message_id, subject, sender, body_text, body_html,"
+        " raw_path, received_at, imported_by) VALUES (?, '應徵', ?, ?, ?, ?, ?, ?, ?, ?)",
+        (resume_id, message_id, mail.subject, mail.sender, mail.body_text, mail.body_html,
+         raw_path, mail.received_at.strftime("%Y-%m-%d %H:%M:%S"), imported_by),
+    )
+    return int(cursor.lastrowid or 0)
+
+
+def _resume_content(resume: ParsedResume) -> dict[str, object]:
+    """履歷內容（不含個資以外的欄位）；用於版本快照與最終版更新。"""
+    values = {column: getattr(resume, column) for column in _RESUME_COLUMNS}
+    if values["salary_negotiable"] is not None:
+        values["salary_negotiable"] = int(values["salary_negotiable"])
+    return values
+
+
+def _stored_content(conn: sqlite3.Connection, resume_id: int) -> str:
+    row = conn.execute(f"SELECT {', '.join(_RESUME_COLUMNS)} FROM resumes WHERE id = ?", (resume_id,)).fetchone()
+    return json.dumps({column: row[column] for column in _RESUME_COLUMNS}, ensure_ascii=False)
+
+
+def _add_delivery(conn: sqlite3.Connection, resume_id: int, email_id: int, resume: ParsedResume,
+                  received_at: str, imported_by: int | None, merged: bool) -> None:
+    """寫入一次投遞。最終版依投遞時間判定：比目前的最終版晚，才會更新履歷內容（舊版本存成快照）。
+    併入已結案的履歷時，恢復成結案前的配對結果與流程階段（同一人重新應徵）。"""
+    platform = resume.source if resume.source in PLATFORMS else "其他（待確認）"
+    applied = resume.applied_at or received_at
+    latest = conn.execute(
+        "SELECT id, COALESCE(applied_at, received_at) AS t FROM resume_deliveries WHERE resume_id = ?"
+        " ORDER BY COALESCE(applied_at, received_at) DESC, id DESC LIMIT 1",
+        (resume_id,),
+    ).fetchone()
+    is_latest = latest is None or applied >= latest["t"]
+    if latest is not None and is_latest:
+        # 舊的最終版變成較早版本：保存其內容快照，供比對
+        conn.execute("UPDATE resume_deliveries SET parsed_snapshot = ? WHERE id = ?",
+                     (_stored_content(conn, resume_id), latest["id"]))
+    snapshot = None if is_latest else json.dumps(_resume_content(resume), ensure_ascii=False, default=str)
+    conn.execute(
+        "INSERT INTO resume_deliveries (resume_id, email_id, platform, applied_at, received_at, parsed_snapshot)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (resume_id, email_id, platform, resume.applied_at, received_at, snapshot),
+    )
+    if is_latest and merged:
+        _replace_content(conn, resume_id, resume, applied)
+    if merged:
+        _reopen_if_closed(conn, resume_id, imported_by)
+
+
+def _replace_content(conn: sqlite3.Connection, resume_id: int, resume: ParsedResume, applied: str) -> None:
+    values = _resume_content(resume)
+    values.update(
+        platform_title=resume.platform_title,
+        applied_at=applied,
+        completeness=None if resume.parse_failed else (
+            "部分" if resume.manual_fill or resume.source in ("小雞上工", "其他（待確認）") else "完整"
+        ),
+        parse_failed=int(resume.parse_failed),
+        needs_manual_fill=int(resume.source == "自行投遞" or resume.manual_fill or resume.parse_failed),
+    )
+    assignments = ", ".join(f"{column} = ?" for column in values)
+    conn.execute(f"UPDATE resumes SET {assignments} WHERE id = ?", (*values.values(), resume_id))
+    for table in ("work_experiences", "resume_skills", "resume_languages"):
+        conn.execute(f"DELETE FROM {table} WHERE resume_id = ?", (resume_id,))
+    _insert_children(conn, resume_id, resume)
+
+
+def _reopen_if_closed(conn: sqlite3.Connection, resume_id: int, imported_by: int | None) -> None:
+    """同一人重新應徵同一職缺：已結案的履歷恢復成結案前的配對結果與流程階段（與還原相同）。"""
+    row = conn.execute(
+        "SELECT closed_at, close_reason, pre_close_match_result, pre_close_stage FROM resumes WHERE id = ?",
+        (resume_id,),
+    ).fetchone()
+    if row is None or row["closed_at"] is None:
+        return
+    now = conn.execute("SELECT datetime('now','+8 hours')").fetchone()[0]
+    conn.execute(
+        "UPDATE resumes SET match_result = pre_close_match_result, stage = pre_close_stage,"
+        " closed_at = NULL, close_reason = NULL, closed_by = NULL,"
+        " pre_close_match_result = NULL, pre_close_stage = NULL, updated_by = ? WHERE id = ?",
+        (imported_by, resume_id),
+    )
+    conn.execute(
+        "INSERT INTO status_history (resume_id, event, source, operator_id, old_value, new_value, note, changed_at)"
+        " VALUES (?, '還原', ?, ?, ?, ?, '重新投遞，恢復結案前的狀態', ?)",
+        (resume_id, "手動" if imported_by else "系統", imported_by, row["close_reason"], row["pre_close_stage"], now),
+    )
 
 
 def _record(conn: sqlite3.Connection, message_id: str, kind: str, resume_id: int | None,
@@ -265,6 +373,10 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
         _log_parse(conn, message_id, None, None, client, started, "不支援的格式")  # DEV-PARSE-LOG
         return ImportResult(message_id, "不支援的格式", note=mail.subject)
     resume, sections, sensitive = parsed
+    resume.source = normalize_source(resume.source)
+    # 工作類型：解析器用「全職」，改版後為「正職」（migration 0011）
+    if resume.work_type == "全職":
+        resume.work_type = "正職"
     # 聯絡方式先驗證再寫入：格式錯誤的不存（資料庫也會拒絕），並提醒 HR
     resume.email, email_problem = normalize_email(resume.email)
     resume.phone, phone_problem = normalize_phone(resume.phone)
@@ -284,20 +396,24 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
         with conn:  # 一封信一個交易：任何一步失敗就全部不寫
             raw_path = _save_raw(raw, mail.received_at.strftime("%Y%m"))
             job_id = match_job(conn, resume.source, resume.platform_title)
-            duplicate_of = _find_duplicate(conn, resume, job_id)
-            resume_id = _insert_resume(conn, resume, received_at, job_id, duplicate_of, imported_by)
-            cursor = conn.execute(
-                "INSERT INTO emails (resume_id, kind, message_id, subject, sender, body_text, body_html,"
-                " raw_path, received_at, imported_by) VALUES (?, '應徵', ?, ?, ?, ?, ?, ?, ?, ?)",
-                (resume_id, message_id, mail.subject, mail.sender, mail.body_text, mail.body_html,
-                 raw_path, mail.received_at.strftime("%Y-%m-%d %H:%M:%S"), imported_by),
-            )
-            email_id = int(cursor.lastrowid or 0)
+            existing = _find_same_person(conn, resume, job_id)
+            if existing is None:
+                resume_id = _insert_resume(conn, resume, received_at, job_id, imported_by)
+                outcome = "新增"
+            else:
+                resume_id = existing
+                outcome = "併入"
+            email_id = _add_email(conn, resume_id, message_id, mail, raw_path, imported_by)
             _insert_raw_fields(conn, email_id, sections, sensitive)
             _save_attachments(conn, email_id, attachments)
+            _add_delivery(conn, resume_id, email_id, resume, received_at, imported_by, merged=existing is not None)
             _record(conn, message_id, "應徵", resume_id, imported_by)
             # 追問先到的信：現在找到原履歷了，自動掛上
             _attach_pending_followups(conn, resume_id, resume.email, imported_by)
+            # 配對判定（職缺條件）：新履歷或併入後的履歷重新判定
+            from backend.features.resumes.matching import evaluate_resume
+
+            evaluate_resume(conn, resume_id)
     except sqlite3.Error as exc:
         # 只記例外類別，不記錄例外文字（SQL、路徑等可能含個資或內部細節）
         problem = type(exc).__name__
@@ -305,11 +421,10 @@ def import_eml(conn: sqlite3.Connection, raw: bytes, imported_by: int | None = N
             _record(conn, message_id, "處理失敗", None, imported_by, problem)
         _log_parse(conn, message_id, None, resume.source, client, started, "處理失敗", error=problem)  # DEV-PARSE-LOG
         return ImportResult(message_id, "處理失敗", error=f"寫入資料庫失敗（{problem}）")
-    _log_parse(conn, message_id, resume_id, resume.source, client, started, "重複投遞" if duplicate_of else "新增",  # DEV-PARSE-LOG
+    _log_parse(conn, message_id, resume_id, resume.source, client, started, outcome,  # DEV-PARSE-LOG
                filled=_filled_count(resume))
     return ImportResult(
-        message_id, "重複投遞" if duplicate_of else "新增", resume_id=resume_id, job_id=job_id,
-        duplicate_of=duplicate_of, warnings=resume.warnings,
+        message_id, outcome, resume_id=resume_id, job_id=job_id, warnings=resume.warnings,
         note=f"同事轉寄：{forwarded.forwarded_by}" if forwarded else None,
     )
 

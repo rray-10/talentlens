@@ -1,5 +1,5 @@
-// P04 紀錄：流程、配對、結案、轉介等歷程，新到舊
-import { Table, Tag, Typography } from 'antd';
+// P04 紀錄：流程、配對、結案、轉介等歷程，新到舊；只記操作人（沒有操作人即系統）
+import { Table, Typography } from 'antd';
 import type { StatusHistoryEntry } from '../../api/resumes';
 import { formatDateTime } from '../../lib/format';
 
@@ -29,12 +29,6 @@ export function HistoryPanel({ history }: { history: StatusHistoryEntry[] }) {
       columns={[
         { title: '時間', dataIndex: 'changed_at', width: 160, render: (v: string) => formatDateTime(v) },
         { title: '操作人', dataIndex: 'operator', width: 100, render: (v: string | null) => v ?? '系統' },
-        {
-          title: '來源',
-          dataIndex: 'source',
-          width: 80,
-          render: (v: StatusHistoryEntry['source']) => <Tag>{v}</Tag>,
-        },
         { title: '內容', key: 'text', render: (_, entry) => changeText(entry) },
       ]}
     />

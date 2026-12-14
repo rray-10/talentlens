@@ -3,11 +3,9 @@
 import { useEffect, useState } from 'react';
 import { Button, DatePicker, InputNumber, Select, Space, Tag, Typography } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
-import type { JobOption } from '../../api/resumes';
+import { RESUME_STAGE_OPTIONS, type JobOption, type ResumeStage } from '../../api/resumes';
 import {
-  RESUME_STATUS,
   SOURCE_CHANNELS,
-  type ResumeStatus,
   type SourceChannel,
 } from '../../lib/constants';
 import type { QueryPatch } from '../../lib/query-state';
@@ -134,15 +132,12 @@ export function ResumeFilterBar({
         </Space>
         <Space size={8}>
           <Typography.Text>{statusLabel}</Typography.Text>
-          <Select<ResumeStatus | typeof ALL>
+          <Select<ResumeStage | typeof ALL>
             style={{ width: 130 }}
-            value={values.status ?? ALL}
-            options={[
-              { value: ALL, label: '全部' },
-              ...RESUME_STATUS.map((status) => ({ value: status, label: status })),
-            ]}
-            onChange={(status) => setValues({ status: status === ALL ? null : status })}
-            aria-label={statusLabel}
+            value={values.stage ?? ALL}
+            options={[{ value: ALL, label: '全部' }, ...RESUME_STAGE_OPTIONS.map((v) => ({ value: v, label: v }))]}
+            onChange={(v) => setValues({ stage: v === ALL ? null : v })}
+            aria-label="流程階段"
           />
         </Space>
         <Space size={8}>

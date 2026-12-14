@@ -4,26 +4,22 @@
 //   q              關鍵字（姓名、Email、技能、學校）
 //   job            職缺 id，或 unclassified（未分類，只有 admin 有資料）
 //   source         來源管道，如「A 人力銀行」
-//   status         5 個狀態之一，如「待篩選」
+//   match_result   配對結果：待確認 | 符合 | 不符合
+//   stage          流程階段：待聯繫 | 已聯繫 | 已安排面試 | 錄取 | 未錄取
 //   received_from  收信日期起，YYYY-MM-DD
 //   received_to    收信日期迄，YYYY-MM-DD（含當天）
 //   exp_min        年資下限（整數 0–50）
 //   exp_max        年資上限（整數 0–50）
 //   parse_failed   true＝只看解析失敗（隱藏條件，畫面以「解析失敗 ×」標籤顯示）
-//   sort           received_at | name | job | source | education | experience | status | recruiter
+//   sort           received_at | name | job | source | education | experience | result | recruiter
 //   order          desc | asc
 //   page           頁碼，從 1 開始
 //
-// 例：/resumes?status=待篩選、/resumes?received_from=2026-12-07&received_to=2026-12-07、/resumes?parse_failed=true
+// 例：/resumes?match_result=待確認、/resumes?received_from=2026-12-07&received_to=2026-12-07、/resumes?parse_failed=true
 // 預設值不寫進網址；任一篩選條件變更時頁碼回到 1。
-import type { ResumeListParams, ResumeSortField } from '../../api/resumes';
-import { RESUME_SORT_FIELDS } from '../../api/resumes';
-import {
-  RESUME_STATUS,
-  SOURCE_CHANNELS,
-  type ResumeStatus,
-  type SourceChannel,
-} from '../../lib/constants';
+import type { MatchResult, ResumeListParams, ResumeSortField, ResumeStage } from '../../api/resumes';
+import { MATCH_RESULT_OPTIONS, RESUME_SORT_FIELDS, RESUME_STAGE_OPTIONS } from '../../api/resumes';
+import { SOURCE_CHANNELS, type SourceChannel } from '../../lib/constants';
 import { numberParam, stringParam, type Codec, type QueryValues } from '../../lib/query-state';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -88,7 +84,9 @@ export const RESUME_LIST_QUERY = {
   q: stringParam(''),
   job: stringParam(''),
   source: oneOfParam<SourceChannel>(SOURCE_CHANNELS),
-  status: oneOfParam<ResumeStatus>(RESUME_STATUS),
+  match_result: oneOfParam<MatchResult | 'referrable'>([...MATCH_RESULT_OPTIONS, 'referrable']),
+  include_closed: flagParam(),
+  stage: oneOfParam<ResumeStage>(RESUME_STAGE_OPTIONS),
   received_from: dateParam(),
   received_to: dateParam(),
   exp_min: optionalIntParam(0, 50),
@@ -112,7 +110,9 @@ export function toListParams(values: ResumeListQuery): ResumeListParams {
     q: keyword === '' ? undefined : keyword,
     job: values.job === '' ? undefined : values.job,
     source: values.source ?? undefined,
-    status: values.status ?? undefined,
+    match_result: values.match_result ?? undefined,
+    closed: values.include_closed ? 'all' : undefined,
+    stage: values.stage ?? undefined,
     received_from: values.received_from ?? undefined,
     received_to: values.received_to ?? undefined,
     exp_min: values.exp_min ?? undefined,
@@ -130,7 +130,8 @@ export function hasActiveFilters(values: ResumeListQuery): boolean {
     values.q.trim() !== '' ||
     values.job !== '' ||
     values.source !== null ||
-    values.status !== null ||
+    values.match_result !== null ||
+    values.stage !== null ||
     values.received_from !== null ||
     values.received_to !== null ||
     values.exp_min !== null ||

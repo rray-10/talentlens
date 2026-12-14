@@ -227,18 +227,6 @@ def unlock(conn: sqlite3.Connection, actor_id: int, user_id: int) -> Dict[str, A
     return _public(_get_row(conn, user_id))
 
 
-def list_teams(conn: sqlite3.Connection) -> list:
-    """啟用中的組別（含所屬部門），給職缺與主管的組別選單用。"""
-    rows = conn.execute(
-        "SELECT t.id, t.name, t.department_id, d.name AS department FROM teams t "
-        "JOIN departments d ON d.id = t.department_id WHERE t.is_active = 1 AND d.is_active = 1 "
-        "ORDER BY d.id, t.name"
-    ).fetchall()
-    return [
-        {"id": r["id"], "name": r["name"], "department_id": r["department_id"], "department": r["department"]}
-        for r in rows
-    ]
-
 
 def list_recruiters(conn: sqlite3.Connection) -> list:
     """啟用中的招募專員，給職缺的負責招募選單用。"""

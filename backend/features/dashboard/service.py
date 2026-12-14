@@ -27,7 +27,7 @@ RECEIVED_BASE = "r.origin = '應徵' AND COALESCE(r.close_reason, '') <> '非應
 # 即時卡片：未結案
 LIVE_BASE = "r.closed_at IS NULL"
 # 統計用的結果列表，依流程順序列出：先配對結果，再流程階段
-STATUSES = ("待確認", "不符合", "待聯繫", "已聯繫", "已安排面試", "錄取", "非錄取")
+STATUSES = ("待確認", "不符合", "待聯繫", "已聯繫", "已安排面試", "錄取", "未錄取")
 
 
 # 統計錯誤統一用 AppError 的子類（可帶 HTTP 狀態碼）；保留舊名稱方便測試與既有程式

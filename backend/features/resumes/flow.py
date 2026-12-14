@@ -3,7 +3,7 @@
 # 規則：
 #   - 只有符合的履歷才有流程階段；不符合或待確認者不進入流程。
 #   - 三個開放階段（待聯繫、已聯繫、已安排面試）可任意往返；往回需要備註。
-#   - 錄取、非錄取是結果：設定時同時結案（結案原因＝已錄取／非錄取），並保存結案前的配對結果與流程階段。
+#   - 錄取、未錄取是結果：設定時同時結案（結案原因＝已錄取／未錄取），並保存結案前的配對結果與流程階段。
 #   - 結案後不可改流程；還原會寫回結案前保存的配對結果與流程階段。
 #   - 人工審核只用於待確認的履歷：寫入判定，符合者進入「待聯繫」。
 #
@@ -17,11 +17,12 @@ import sqlite3
 from backend.core import clock
 
 OPEN_STAGES = ("待聯繫", "已聯繫", "已安排面試")
-TERMINAL_STAGES = ("錄取", "非錄取")
+TERMINAL_STAGES = ("錄取", "未錄取")
 STAGE_ORDER = {s: i for i, s in enumerate(OPEN_STAGES)}
-# 結案原因：「已錄取」「非錄取」只由流程的錄取、非錄取產生；「已轉介」由轉介產生
-MANUAL_CLOSE_REASONS = ("不符資格", "非錄取", "未回覆", "求職者婉拒", "非應徵信", "其他")
-TERMINAL_CLOSE_REASON = {"錄取": "已錄取", "非錄取": "非錄取"}
+# 結案原因：「已錄取」「未錄取」只由流程的錄取、未錄取產生；「已轉介」由轉介產生
+# 「未錄取」只由流程的未錄取產生（不能手動結案），避免結案原因與目前階段矛盾
+MANUAL_CLOSE_REASONS = ("不符資格", "未回覆", "求職者婉拒", "非應徵信", "其他")
+TERMINAL_CLOSE_REASON = {"錄取": "已錄取", "未錄取": "未錄取"}
 VERDICTS = ("符合", "不符合")
 
 
@@ -55,7 +56,7 @@ def change_stage(
     operator_id: int,
     note: str | None = None,
 ) -> dict[str, object]:
-    """改變流程階段。錄取、非錄取會同時結案。回傳變更後的 match_result、stage、closed。"""
+    """改變流程階段。錄取、未錄取會同時結案。回傳變更後的 match_result、stage、closed。"""
     if new_stage not in OPEN_STAGES + TERMINAL_STAGES:
         raise FlowError(400, "INVALID_STAGE", "流程階段不正確")
     row = _load(conn, resume_id)

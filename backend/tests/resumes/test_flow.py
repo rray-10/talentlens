@@ -120,3 +120,10 @@ def test_actions_write_access_logs_without_content(client, add_resume, conn):
     # 存取紀錄只含動作與對象，不含履歷內容
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(access_logs)")}
     assert not cols & {"note", "content", "reason", "email", "name"}
+
+
+def test_unmatched_cannot_be_set_by_manual_close(client, add_resume, conn):
+    rid = _in_flow(add_resume, stage="已聯繫")
+    conn.commit()
+    res = client.post(f"/api/resumes/{rid}/close", json={"reason": "未錄取"}, headers=as_user(ADMIN))
+    assert res.status_code == 400 and res.json()["code"] == "INVALID_REASON"

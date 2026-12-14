@@ -14,6 +14,14 @@ def _version(path) -> int:
         conn.close()
 
 
+def _manager(conn, email):
+    dept = conn.execute("SELECT id FROM departments WHERE name = '研發部'").fetchone()[0]
+    return conn.execute(
+        "INSERT INTO users (name, email, password_hash, role, department_id) VALUES ('主管', ?, 'x', 'manager', ?)",
+        (email, dept),
+    ).lastrowid
+
+
 def test_init_db_creates_baseline_and_applies_migrations(db_path):
     init_db(db_path)
 
@@ -21,14 +29,14 @@ def test_init_db_creates_baseline_and_applies_migrations(db_path):
     tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     conn.close()
 
-    assert {"departments", "teams", "users", "jobs", "job_aliases", "sessions", "access_logs", "email_raw_fields"} <= tables
-    assert _version(db_path) == 15
+    assert {"departments", "users", "jobs", "job_aliases", "sessions", "access_logs", "email_raw_fields"} <= tables
+    assert _version(db_path) == 16
 
 
 def test_init_db_is_idempotent(db_path):
     init_db(db_path)
     init_db(db_path)
-    assert _version(db_path) == 15
+    assert _version(db_path) == 16
 
 
 def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkeypatch):
@@ -43,7 +51,7 @@ def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkey
     with pytest.raises(Exception):
         init_db(db_path)
 
-    assert _version(db_path) == 15
+    assert _version(db_path) == 16
     conn = get_conn(db_path)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
     conn.close()
@@ -73,7 +81,7 @@ def test_migration_0005_keeps_existing_email_and_cascades_raw_fields(db_path, tm
 
     monkeypatch.setattr(db, "MIGRATIONS_DIR", migrations)
     init_db(db_path)
-    assert _version(db_path) == 15
+    assert _version(db_path) == 16
     conn = get_conn(db_path)
     try:
         assert conn.execute("SELECT sender FROM emails WHERE id = ?", (email_id,)).fetchone()[0] == "candidate@example.com"
@@ -123,35 +131,11 @@ def base(db_path):
     conn.close()
 
 
-def _manager(conn, email, dept="研發部", team_id=None):
-    dept_id = conn.execute("SELECT id FROM departments WHERE name = ?", (dept,)).fetchone()[0]
-    cur = conn.execute(
-        "INSERT INTO users (name, email, password_hash, role, department_id, team_id) "
-        "VALUES (?, ?, 'h', 'manager', ?, ?)",
-        (email, email, dept_id, team_id),
-    )
-    return cur.lastrowid
-
-
 def _recruiter(conn, email):
     cur = conn.execute(
         "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, 'h', 'recruiter')", (email, email)
     )
     return cur.lastrowid
-
-
-def test_team_must_belong_to_the_same_department(base):
-    dept_rd = base.execute("SELECT id FROM departments WHERE name = '研發部'").fetchone()[0]
-    dept_ops = base.execute("SELECT id FROM departments WHERE name = '營運部'").fetchone()[0]
-    base.execute("INSERT INTO teams (department_id, name) VALUES (?, '後端組')", (dept_rd,))
-    backend_team = base.execute("SELECT id FROM teams WHERE name = '後端組'").fetchone()[0]
-
-    with pytest.raises(sqlite3.IntegrityError):
-        base.execute(
-            "INSERT INTO users (name, email, password_hash, role, department_id, team_id) "
-            "VALUES ('x', 'x@x.com', 'h', 'manager', ?, ?)",
-            (dept_ops, backend_team),
-        )
 
 
 def test_job_requires_active_hiring_manager_and_recruiter(base):
@@ -224,7 +208,7 @@ def test_pending_resume_is_listed_in_pending_view_and_assignment_is_logged(base)
 def test_old_database_version_is_rejected_with_clear_message(db_path):
     init_db(db_path)
     conn = get_conn(db_path)
-    conn.execute("PRAGMA user_version = 16")  # 比程式知道的最新版本（15）還新
+    conn.execute("PRAGMA user_version = 17")  # 比程式知道的最新版本（16）還新
     conn.commit()
     conn.close()
 

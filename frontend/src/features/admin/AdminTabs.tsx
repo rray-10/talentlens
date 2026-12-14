@@ -17,12 +17,7 @@ export function AdminTabs({ dirty = false }: AdminTabsProps) {
 
   const accountsPath = getRoute('adminAccounts').path;
   const jobsPath = getRoute('adminJobs').path;
-  const teamsPath = getRoute('adminTeams').path;
-  const activeKey = location.pathname.startsWith(jobsPath)
-    ? jobsPath
-    : location.pathname.startsWith(teamsPath)
-      ? teamsPath
-      : accountsPath;
+  const activeKey = location.pathname.startsWith(jobsPath) ? jobsPath : accountsPath;
 
   const handleChange = (key: string) => {
     if (key === activeKey) {
@@ -41,9 +36,8 @@ export function AdminTabs({ dirty = false }: AdminTabsProps) {
         activeKey={activeKey}
         onChange={handleChange}
         items={[
-          { key: accountsPath, label: '帳號' },
-          { key: jobsPath, label: '職缺與負責人' },
-          { key: teamsPath, label: '組別' },
+          { key: accountsPath, label: '權限設定' },
+          { key: jobsPath, label: '職缺設定' },
         ]}
       />
       <ConfirmDialog

@@ -6,13 +6,6 @@ export interface Department {
   name: string;
 }
 
-export interface Team {
-  id: number;
-  name: string;
-  department_id: number;
-  department: string;
-}
-
 export interface Recruiter {
   id: number;
   name: string;
@@ -30,9 +23,6 @@ export const lookupApi = {
     return apiRequest<{ items: Department[] }>('/lookup/departments');
   },
 
-  teams(): Promise<{ items: Team[] }> {
-    return apiRequest<{ items: Team[] }>('/lookup/teams');
-  },
 
   recruiters(): Promise<{ items: Recruiter[] }> {
     return apiRequest<{ items: Recruiter[] }>('/lookup/recruiters');

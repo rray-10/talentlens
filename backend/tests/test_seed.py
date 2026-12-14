@@ -1,6 +1,6 @@
 from backend.db import get_conn, init_db
 from backend.seed import run
-from backend.seed.dataset import JOBS, PEOPLE, TEAMS
+from backend.seed.dataset import JOBS, PEOPLE
 
 
 def _counts(db_path):
@@ -8,7 +8,6 @@ def _counts(db_path):
     try:
         return {
             "jobs": conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],
-            "teams": conn.execute("SELECT COUNT(*) FROM teams").fetchone()[0],
             "aliases": conn.execute("SELECT COUNT(*) FROM job_aliases").fetchone()[0],
             "active_people": conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0],
         }
@@ -21,7 +20,6 @@ def test_load_creates_dataset_and_second_load_is_idempotent(db_path):
     assert len(first["issued"]) == len(PEOPLE)
     counts = _counts(db_path)
     assert counts["jobs"] == len(JOBS)
-    assert counts["teams"] == len(TEAMS)
     assert counts["aliases"] == sum(len(j["aliases"]) for j in JOBS)
 
     second = run.load(db_path)
@@ -39,7 +37,7 @@ def test_load_adopts_existing_job_and_fixes_its_fields(db_path):
 
     conn = get_conn(db_path)
     rd = conn.execute("SELECT id FROM departments WHERE name = '研發部'").fetchone()[0]
-    conn.execute("UPDATE jobs SET department_id = (SELECT id FROM departments WHERE name = '測試部'), team_id = NULL WHERE title = 'Java 後端工程師'")
+    conn.execute("UPDATE jobs SET department_id = (SELECT id FROM departments WHERE name = '測試部') WHERE title = 'Java 後端工程師'")
     conn.commit()
     conn.close()
 
@@ -51,14 +49,13 @@ def test_load_adopts_existing_job_and_fixes_its_fields(db_path):
     assert restored == rd
 
 
-def test_full_clear_removes_jobs_and_teams_and_deactivates_people(db_path):
+def test_full_clear_removes_jobs_and_deactivates_people(db_path):
     run.load(db_path)
     report = run.clear(db_path, full=True)
 
     assert any(label.startswith("職缺：") for label in report["removed"])
     counts = _counts(db_path)
     assert counts["jobs"] == 0
-    assert counts["teams"] == 0
     assert counts["aliases"] == 0
     assert counts["active_people"] == 0
 
@@ -117,7 +114,7 @@ def test_default_clear_removes_only_resumes_and_keeps_accounts_active(db_path):
     assert any("種子履歷" in label for label in report["removed"])
     assert report["deactivated"] == []
     assert _resume_count(db_path) == 0
-    assert _counts(db_path) == before  # 職缺、組別、啟用中的帳號都不變
+    assert _counts(db_path) == before  # 職缺、啟用中的帳號都不變
 
     again = run.load(db_path, resumes=30)
     assert again["issued"] == []
@@ -128,13 +125,13 @@ def test_resume_seed_is_identical_on_every_run(db_path, tmp_path):
     run.load(db_path, resumes=20)
     conn = get_conn(db_path)
     first = [tuple(r) for r in conn.execute(
-        "SELECT job_id, status, name, received_at FROM resumes ORDER BY id").fetchall()]
+        "SELECT job_id, match_result, stage, name, received_at FROM resumes ORDER BY id").fetchall()]
     conn.close()
 
     other = tmp_path / "other.db"
     run.load(other, resumes=20)
     conn = get_conn(other)
     second = [tuple(r) for r in conn.execute(
-        "SELECT job_id, status, name, received_at FROM resumes ORDER BY id").fetchall()]
+        "SELECT job_id, match_result, stage, name, received_at FROM resumes ORDER BY id").fetchall()]
     conn.close()
     assert first == second

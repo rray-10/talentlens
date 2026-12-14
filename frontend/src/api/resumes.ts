@@ -1,16 +1,26 @@
 // 履歷 API 的請求函式與型別（P03 履歷列表、P04 履歷詳情）
 import type { ArchiveReason, ResumeStatus, SourceChannel } from '../lib/constants';
 
+export interface StageEntry {
+  stage: ResumeStage;
+  entered_at: string | null;
+  source: '手動' | '批次' | '系統' | null;
+}
+
 /** 配對結果（與資料庫 CHECK 一致） */
 export type MatchResult = '待確認' | '符合' | '不符合';
-/** 流程階段（只有符合者有階段；錄取、非錄取會結案） */
-export type ResumeStage = '待聯繫' | '已聯繫' | '已安排面試' | '錄取' | '非錄取';
+/** 流程階段（只有符合者有階段；錄取、未錄取會結案） */
+export type ResumeStage = '待聯繫' | '已聯繫' | '已安排面試' | '錄取' | '未錄取';
 export type ResumeOrigin = '應徵' | '轉介';
+export const MATCH_RESULT_OPTIONS = ['待確認', '符合', '不符合'] as const;
+export const RESUME_STAGE_OPTIONS = ['待聯繫', '已聯繫', '已安排面試', '錄取', '未錄取'] as const;
 import { apiRequest } from './client';
 
 /** 列表一列。解析不到的欄位為 null（畫面顯示「未解析」） */
 export interface ResumeListItem {
   id: number;
+  /** 條件摘要：缺的必要條件、待判定的條件，或「必要條件皆通過」；沒有條件時為空字串 */
+  condition_summary: string;
   /** ISO 8601，帶 +08:00 */
   received_at: string;
   name: string | null;
@@ -24,13 +34,15 @@ export interface ResumeListItem {
   degree: string | null;
   /** 顯示用，如「3~4年」 */
   experience_range: string | null;
-  status: ResumeStatus;
+  origin: ResumeOrigin;
+  match_result: MatchResult;
+  stage: ResumeStage | null;
+  closed_at: string | null;
+  close_reason: string | null;
   /** 負責 HR；未分類為 null（畫面顯示「—」） */
   recruiter: string | null;
   parse_failed: boolean;
   needs_manual_fill: boolean;
-  /** 重複投遞時為前一筆履歷 id */
-  duplicate_of: number | null;
   is_read: boolean;
   /** 只有 P05 已封存列表才有（ISO 8601）；P03 不回傳 */
   archived_at?: string | null;
@@ -53,7 +65,7 @@ export const RESUME_SORT_FIELDS = [
   'source',
   'education',
   'experience',
-  'status',
+  'result',
   'recruiter',
 ] as const;
 export type ResumeSortField = (typeof RESUME_SORT_FIELDS)[number];
@@ -64,7 +76,11 @@ export interface ResumeListParams {
   /** 職缺 id，或 'unclassified' */
   job?: string;
   source?: SourceChannel;
-  status?: ResumeStatus;
+  /** 可轉介（不符合且未結案）用 referrable */
+  match_result?: MatchResult | 'referrable';
+  stage?: ResumeStage;
+  /** open：未結案（預設）；all：包含已結案 */
+  closed?: 'open' | 'all';
   /** YYYY-MM-DD */
   received_from?: string;
   /** YYYY-MM-DD，含當天 */
@@ -244,6 +260,8 @@ export interface ResumeEmail {
 
 export interface ResumeAttachment {
   id: number;
+  /** 所屬信件（投遞或追問），用來對應到投遞列 */
+  email_id: number;
   file_name: string;
   mime_type: string | null;
   file_size: number | null;
@@ -262,6 +280,8 @@ export interface StatusHistoryEntry {
 
 /** 條件判定（含引用的履歷段落） */
 export interface MatchResultItem {
+  /** 條件 id，審核時使用；null 代表沒有對應的條件 */
+  condition_id: number | null;
   type: '必要' | '加分';
   kind: string;
   condition: string;
@@ -350,6 +370,8 @@ export interface ResumeDetail {
   closed: boolean;
   /** 目前可以改成的流程階段（結案、不符合、待確認時為空） */
   allowed_stages: ResumeStage[];
+  /** 每個階段最近一次進入的時間與來源（沒有進入過的為 null） */
+  stage_timeline: StageEntry[];
   can_close: boolean;
   can_restore: boolean;
 }
@@ -390,10 +412,10 @@ export interface FlowResult {
   close_reason: string | null;
 }
 
-export const MANUAL_CLOSE_REASONS = ['不符資格', '非錄取', '未回覆', '求職者婉拒', '非應徵信', '其他'] as const;
+export const MANUAL_CLOSE_REASONS = ['不符資格', '未回覆', '求職者婉拒', '非應徵信', '其他'] as const;
 export type ManualCloseReason = (typeof MANUAL_CLOSE_REASONS)[number];
 
-/** 變更流程階段。往回移動需要 note；錄取、非錄取會同時結案 */
+/** 變更流程階段。往回移動需要 note；錄取、未錄取會同時結案 */
 export function changeResumeStage(id: number, stage: ResumeStage, note: string | null): Promise<FlowResult> {
   return apiRequest(`/resumes/${id}/stage`, { method: 'POST', body: { stage, note } });
 }
@@ -411,4 +433,17 @@ export function restoreResumeFlow(id: number): Promise<FlowResult> {
 /** 人工審核：待確認 → 符合（進入待聯繫）或不符合。理由必填 */
 export function reviewResumeMatch(id: number, verdict: '符合' | '不符合', reason: string): Promise<FlowResult> {
   return apiRequest(`/resumes/${id}/match-review`, { method: 'POST', body: { verdict, reason } });
+}
+
+/** 逐條件人工審核：待確認的條件改為符合或不符合，理由必填 */
+export function reviewResumeCondition(
+  resumeId: number,
+  conditionId: number,
+  verdict: '符合' | '不符合',
+  reason: string,
+): Promise<{ resume_id: number; condition_id: number; verdict: string; match_result: MatchResult; stage: ResumeStage | null; pending_conditions: number }> {
+  return apiRequest(`/resumes/${resumeId}/match-results/${conditionId}/review`, {
+    method: 'POST',
+    body: { verdict, reason },
+  });
 }

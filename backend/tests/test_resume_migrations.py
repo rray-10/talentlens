@@ -134,7 +134,7 @@ def test_closed_resume_cannot_change_flow_until_restored(fresh):
     admin = _admin(fresh)
     rid = _resume(fresh, match_result="符合", stage="已安排面試")
     fresh.execute(
-        "UPDATE resumes SET closed_at = '2026-12-09 10:00:00', close_reason = '非錄取', closed_by = ?, "
+        "UPDATE resumes SET closed_at = '2026-12-09 10:00:00', close_reason = '未錄取', closed_by = ?, "
         "pre_close_match_result = '符合', pre_close_stage = '已安排面試' WHERE id = ?",
         (admin, rid),
     )
