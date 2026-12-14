@@ -102,6 +102,13 @@ def _rate(numerator: int, denominator: int) -> Optional[float]:
 # 首頁四張即時卡片（不受週報日期與職缺篩選影響，只受權限影響）
 # ---------------------------------------------------------------------------
 def cards(conn: sqlite3.Connection, user_id: int, today: date) -> dict:
+    """四張卡片。只計未結案（與履歷列表預設一致，點進去的件數才會相同）。
+
+    - today_new：今天收到的履歷
+    - matched_contact：配對結果為符合、流程階段為待聯繫（HR 準備聯繫的工作入口）
+    - pending_referral：有轉介、轉介尚未成立（未回覆或求職者同意但尚未轉成新履歷）
+    - parse_failed：解析失敗
+    """
     scope, sp = _scope(conn, user_id)
     base = f"{LIVE_BASE}{scope}"
 
@@ -114,10 +121,14 @@ def cards(conn: sqlite3.Connection, user_id: int, today: date) -> dict:
     today_lo = f"{today.isoformat()} 00:00:00"
     today_hi = f"{(today + timedelta(days=1)).isoformat()} 00:00:00"
     return {
-        "pending": count("r.match_result = '待確認'", ()),
         "today_new": count("r.received_at >= ? AND r.received_at < ?", (today_lo, today_hi)),
+        "matched_contact": count("r.match_result = '符合' AND r.stage = '待聯繫'", ()),
+        "pending_referral": count(
+            "EXISTS (SELECT 1 FROM referrals f WHERE f.source_resume_id = r.id"
+            " AND f.converted_resume_id IS NULL AND f.status IN ('未回覆','求職者同意'))",
+            (),
+        ),
         "parse_failed": count("r.parse_failed = 1", ()),
-        "waiting_result": count("r.match_result = '符合' AND r.stage = '待聯繫'", ()),
     }
 
 
