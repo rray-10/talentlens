@@ -208,45 +208,58 @@ export function ImportEmailsModal({ open, onClose, onDone }: ImportEmailsModalPr
           {errorMessage !== undefined && <Alert type="error" showIcon message={errorMessage} />}
         </Space>
       ) : (
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          <Alert
-            type={result.added > 0 ? 'success' : 'warning'}
-            showIcon
-            message={result.added > 0 ? `新增 ${result.added} 筆履歷` : '沒有新增任何履歷'}
-            description={`共 ${result.total} 封：已匯入過 ${result.duplicate}、追問掛回 ${result.followup}、略過 ${result.skipped}、無法讀取 ${result.unreadable}`}
-          />
-          {RESULT_GROUPS.map((group) => {
-            const items = result.results.filter((r) => r.outcome === group.outcome);
-            if (items.length === 0) {
-              return null;
-            }
-            return (
-              <div key={group.outcome}>
-                <Typography.Text strong type={group.tone}>
-                  {group.title}（{items.length}）
-                </Typography.Text>
-                <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
-                  {group.hint}
-                </Typography.Text>
-                <ul style={{ listStyle: 'none', padding: 0, margin: '6px 0 0', maxHeight: 200, overflowY: 'auto' }}>
-                  {items.map((r, index) => (
-                    <li key={`${r.file_name}-${index}`} style={{ padding: '4px 0' }}>
-                      <Typography.Text ellipsis={{ tooltip: r.file_name }} style={{ display: 'block', maxWidth: '100%' }}>
-                        {r.file_name}
-                      </Typography.Text>
-                      {r.detail !== '' && (
-                        <Typography.Text type="secondary" style={{ display: 'block', paddingLeft: 12, fontSize: 12 }}>
-                          {r.detail}
-                        </Typography.Text>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
-        </Space>
+        <ImportResultView result={result} />
       )}
     </Modal>
+  );
+}
+
+export interface ImportResultViewProps {
+  result: ImportResult;
+  /** 不列出明細的分類（例如同步信件時「已存在略過」通常很多，只顯示數量） */
+  hiddenOutcomes?: readonly string[];
+}
+
+/** 匯入結果摘要：總數與依分類分組的明細。匯入信件與同步信件共用 */
+export function ImportResultView({ result, hiddenOutcomes = [] }: ImportResultViewProps) {
+  return (
+    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Alert
+        type={result.added > 0 ? 'success' : 'warning'}
+        showIcon
+        message={result.added > 0 ? `新增 ${result.added} 筆履歷` : '沒有新增任何履歷'}
+        description={`共 ${result.total} 封：已匯入過 ${result.duplicate}、追問掛回 ${result.followup}、略過 ${result.skipped}、無法讀取 ${result.unreadable}`}
+      />
+      {RESULT_GROUPS.filter((group) => !hiddenOutcomes.includes(group.outcome)).map((group) => {
+        const items = result.results.filter((r) => r.outcome === group.outcome);
+        if (items.length === 0) {
+          return null;
+        }
+        return (
+          <div key={group.outcome}>
+            <Typography.Text strong type={group.tone}>
+              {group.title}（{items.length}）
+            </Typography.Text>
+            <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
+              {group.hint}
+            </Typography.Text>
+            <ul style={{ listStyle: 'none', padding: 0, margin: '6px 0 0', maxHeight: 200, overflowY: 'auto' }}>
+              {items.map((r, index) => (
+                <li key={`${r.file_name}-${index}`} style={{ padding: '4px 0' }}>
+                  <Typography.Text ellipsis={{ tooltip: r.file_name }} style={{ display: 'block', maxWidth: '100%' }}>
+                    {r.file_name}
+                  </Typography.Text>
+                  {r.detail !== '' && (
+                    <Typography.Text type="secondary" style={{ display: 'block', paddingLeft: 12, fontSize: 12 }}>
+                      {r.detail}
+                    </Typography.Text>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </Space>
   );
 }

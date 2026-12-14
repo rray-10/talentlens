@@ -86,8 +86,14 @@ function ResumeDetailContent({ id }: { id: number }) {
   // 轉介區塊只在要轉介的履歷（不符合）或已有轉介紀錄時呈現
   const showReferral = canReferralCandidate || detail.referrals.length > 0;
 
+  // 已結案：整頁底色稍微灰階，一眼就能看出是結案、不會再動的履歷（卡片維持白色）
   return (
-    <>
+    <div
+      className={detail.closed ? 'resume-closed' : undefined}
+      style={detail.closed ? { background: '#e6e8ec', margin: -24, padding: 24, minHeight: '100%' } : undefined}
+    >
+      {/* 已結案：卡片也改成淺灰，整個內容區像蓋上一層灰色（側欄與頂列維持原樣） */}
+      {detail.closed ? <style>{'.resume-closed .ant-card { background: #f5f6f8; }'}</style> : null}
       {messageHolder}
       {/* 頂部：返回與上一份、下一份 */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
@@ -113,7 +119,8 @@ function ResumeDetailContent({ id }: { id: number }) {
       </div>
 
       <ResumeSummary detail={detail} search={search} />
-      {detail.resume.parse_failed || detail.resume.needs_manual_fill ? (
+      {/* 待人工補填依實際內容判斷（缺哪些欄位就列出來），不看來源 */}
+      {detail.resume.parse_failed || detail.missing_fields.length > 0 ? (
         <Alert
           type="warning"
           showIcon
@@ -122,7 +129,7 @@ function ResumeDetailContent({ id }: { id: number }) {
           description={
             detail.resume.parse_failed
               ? '信件無法完整解析，未解析的欄位顯示「未解析」，請依原始信件補上。'
-              : '這筆是自行投遞，沒有結構化資料，請依履歷內容補上未解析的欄位。'
+              : `以下欄位未解析，請依履歷內容補上：${detail.missing_fields.join('、')}`
           }
         />
       ) : null}
@@ -169,7 +176,16 @@ function ResumeDetailContent({ id }: { id: number }) {
           </Card>
           {showReferral ? (
             <Card title="轉介" size="small">
-              <ReferralCard referrals={detail.referrals} canEdit={detail.can_edit} eligible={canReferralCandidate} />
+              <ReferralCard
+                resumeId={id}
+                referrals={detail.referrals}
+                canEdit={detail.can_edit}
+                onDone={(text) => {
+                  void messageApi.success(text);
+                  reload();
+                }}
+                onError={(text) => void messageApi.error(text)}
+              />
             </Card>
           ) : null}
           <Card title="紀錄" size="small">
@@ -192,6 +208,6 @@ function ResumeDetailContent({ id }: { id: number }) {
           ) : null}
         </Space>
       </div>
-    </>
+    </div>
   );
 }

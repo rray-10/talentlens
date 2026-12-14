@@ -13,16 +13,19 @@ export type MatchResult = '待確認' | '符合' | '不符合';
 export type ResumeStage = '待聯繫' | '已聯繫' | '已安排面試' | '錄取' | '未錄取';
 export type ResumeOrigin = '應徵' | '轉介';
 export const MATCH_RESULT_OPTIONS = ['待確認', '符合', '不符合'] as const;
+/** 配對結果篩選：三個配對結果，加上可轉介（不符合且有其他開放職缺可以符合，列表上以「可轉介」標籤顯示） */
+export const MATCH_FILTER_OPTIONS = ['待確認', '符合', '不符合', '可轉介'] as const;
+export type MatchFilter = (typeof MATCH_FILTER_OPTIONS)[number];
 export const RESUME_STAGE_OPTIONS = ['待聯繫', '已聯繫', '已安排面試', '錄取', '未錄取'] as const;
-import { apiRequest } from './client';
+import { apiDownload, apiRequest } from './client';
 
 /** 列表一列。解析不到的欄位為 null（畫面顯示「未解析」） */
 export interface ResumeListItem {
   id: number;
   /** 條件摘要：缺的必要條件、待判定的條件，或「必要條件皆通過」；沒有條件時為空字串 */
   condition_summary: string;
-  /** ISO 8601，帶 +08:00 */
-  received_at: string;
+  /** 投遞日期（有投遞時間者為投遞時間，否則為收信時間）；ISO 8601，帶 +08:00 */
+  applied_at: string;
   name: string | null;
   /** null = 未分類 */
   job_id: number | null;
@@ -36,6 +39,8 @@ export interface ResumeListItem {
   experience_range: string | null;
   origin: ResumeOrigin;
   match_result: MatchResult;
+  /** 配對結果為「可轉介」（列表上顯示在不符合旁） */
+  referrable: boolean;
   stage: ResumeStage | null;
   closed_at: string | null;
   close_reason: string | null;
@@ -58,35 +63,37 @@ export interface ResumeListResponse {
   page_size: number;
 }
 
+/** 列表排序欄位；與表頭欄位一一對應（見 ResumeTable） */
 export const RESUME_SORT_FIELDS = [
-  'received_at',
+  'applied',
   'name',
   'job',
   'source',
-  'education',
-  'experience',
-  'result',
+  'match',
+  'status',
+  'waiting',
   'recruiter',
 ] as const;
 export type ResumeSortField = (typeof RESUME_SORT_FIELDS)[number];
 
-/** 列表查詢條件；與網址 query string 同名（見 features/resumes/listQuery.ts） */
+/** 流程狀態篩選：與 P04 流程一致，三個開放階段，加上結案（包含錄取、未錄取與各種結案原因） */
+export const FLOW_STATUS_OPTIONS = ['待聯繫', '已聯繫', '已安排面試', '結案'] as const;
+export type FlowStatus = (typeof FLOW_STATUS_OPTIONS)[number];
+
+/** 列表查詢條件；與網址 query string 同名（見 features/resumes/listQuery.ts）。多選欄位以重複參數傳遞 */
 export interface ResumeListParams {
   q?: string;
   /** 職缺 id，或 'unclassified' */
-  job?: string;
-  source?: SourceChannel;
-  /** 可轉介（不符合且未結案）用 referrable */
-  match_result?: MatchResult | 'referrable';
-  stage?: ResumeStage;
+  job?: string[];
+  source?: SourceChannel[];
+  match_result?: MatchFilter[];
+  status?: FlowStatus[];
   /** open：未結案（預設）；all：包含已結案 */
   closed?: 'open' | 'all';
-  /** YYYY-MM-DD */
+  /** YYYY-MM-DD，投遞日期起 */
   received_from?: string;
-  /** YYYY-MM-DD，含當天 */
+  /** YYYY-MM-DD，投遞日期迄（含當天） */
   received_to?: string;
-  exp_min?: number;
-  exp_max?: number;
   parse_failed?: boolean;
   sort?: ResumeSortField;
   order?: 'asc' | 'desc';
@@ -97,6 +104,12 @@ export function toSearchParams(params: ResumeListParams): URLSearchParams {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined || value === '' || value === false) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        search.append(key, String(item));
+      }
       continue;
     }
     search.set(key, String(value));
@@ -166,6 +179,15 @@ export function fetchJobOptions(): Promise<{ items: JobOption[] }> {
 export function fetchResumeList(params: ResumeListParams): Promise<ResumeListResponse> {
   const query = toSearchParams(params).toString();
   return apiRequest<ResumeListResponse>(`/resumes${query === '' ? '' : `?${query}`}`);
+}
+
+/**
+ * P03 匯出 Excel：依目前篩選、搜尋與排序匯出全部符合的履歷（不分頁，忽略 page）。
+ * 用人主管 403；筆數超過上限 400（EXPORT_TOO_LARGE），皆拋出 ApiError
+ */
+export function downloadResumeExcel(params: ResumeListParams): Promise<Blob> {
+  const query = toSearchParams({ ...params, page: undefined }).toString();
+  return apiDownload(`/resumes/export.xlsx${query === '' ? '' : `?${query}`}`, 'spreadsheetml');
 }
 
 /** P05 已封存列表；條件與 P03 相同。用人主管 403 */
@@ -315,9 +337,21 @@ export interface ReferralContact {
   contacted_by: string;
 }
 
+export interface ReferralFit {
+  required_pass: number;
+  required_total: number;
+  preferred_pass: number;
+  preferred_total: number;
+}
+
 export interface ReferralItem {
-  id: number;
+  /** 尚未建立轉介紀錄的可轉介職缺為 null（第一次操作時才建立） */
+  id: number | null;
+  target_job_id: number;
   target_job: string;
+  /** 目前履歷對目標職缺的條件符合數 */
+  fit: ReferralFit;
+  /** 依最近一次聯繫的結果；尚未聯繫時為「未回覆」 */
   status: '未回覆' | '求職者婉拒' | '求職者同意';
   converted_resume_id: number | null;
   converted_at: string | null;
@@ -350,6 +384,10 @@ export interface ResumeNote {
 
 export interface ResumeDetail {
   resume: ResumeDetailFields;
+  /** 待人工補填的欄位名稱（依實際內容判斷，空白即列入）；空陣列代表不需要補填 */
+  missing_fields: string[];
+  /** 配對結果為「可轉介」（不符合、未結案，且有其他開放職缺可以符合） */
+  referrable: boolean;
   /** 轉介來的履歷：原履歷；無權查看時 accessible 為 false，不給連結 */
   referred_from: ReferredFrom | null;
   work_experiences: WorkExperience[];
@@ -446,4 +484,39 @@ export function reviewResumeCondition(
     method: 'POST',
     body: { verdict, reason },
   });
+}
+
+/** 可以轉介的職缺（開放中、必要條件全部符合） */
+export interface ReferralTarget {
+  id: number;
+  title: string;
+}
+
+export function fetchReferralTargets(resumeId: number): Promise<{ items: ReferralTarget[] }> {
+  return apiRequest(`/resumes/${resumeId}/referral-targets`);
+}
+
+/** 建立轉介（未回覆）。不符合條件 400、已轉介過 409、無權限 403 */
+export function createReferral(resumeId: number, targetJobId: number): Promise<{ id: number; created: boolean }> {
+  return apiRequest(`/resumes/${resumeId}/referrals`, { method: 'POST', body: { target_job_id: targetJobId } });
+}
+
+/** 聯繫求職者的管道與結果 */
+export const CONTACT_CHANNEL_OPTIONS = ['電話', 'Email', '其他'] as const;
+export const CONTACT_RESULT_OPTIONS = ['求職者同意', '求職者婉拒', '未回覆'] as const;
+export type ContactChannel = (typeof CONTACT_CHANNEL_OPTIONS)[number];
+export type ContactResult = (typeof CONTACT_RESULT_OPTIONS)[number];
+
+/** 聯繫求職者：記錄管道、結果與備註；結果同時成為轉介的目前狀態 */
+export function addReferralContact(
+  resumeId: number,
+  referralId: number,
+  body: { channel: ContactChannel; result: ContactResult; note: string | null },
+): Promise<{ ok: boolean }> {
+  return apiRequest(`/resumes/${resumeId}/referrals/${referralId}/contacts`, { method: 'POST', body });
+}
+
+/** 轉介成立：只有求職者同意才能執行。建立目標職缺的新履歷，原履歷結案為「已轉介」 */
+export function convertReferral(resumeId: number, referralId: number): Promise<{ converted_resume_id: number }> {
+  return apiRequest(`/resumes/${resumeId}/referrals/${referralId}/convert`, { method: 'POST' });
 }

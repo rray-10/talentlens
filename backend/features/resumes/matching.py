@@ -447,3 +447,29 @@ def evaluate_job(conn: sqlite3.Connection, job_id: int) -> int:
     for resume_id in ids:
         evaluate_resume(conn, resume_id, reevaluate=True)
     return len(ids)
+
+
+def referrable_ids(conn: sqlite3.Connection, resume_ids: list[int]) -> list[int]:
+    """可轉介的履歷：不符合、未結案，且有其他開放職缺的必要條件全部符合（與同一人的履歷內容比對）。
+
+    只用履歷本身的事實與職缺條件判定，不寫入任何資料。
+    """
+    if not resume_ids:
+        return []
+    jobs = [row["id"] for row in conn.execute("SELECT id FROM jobs WHERE is_open = 1 ORDER BY id")]
+    required = {job_id: [c for c in _conditions(conn, job_id) if c.type == "必要"] for job_id in jobs}
+    out: list[int] = []
+    for resume_id in resume_ids:
+        row = conn.execute(
+            "SELECT job_id, match_result, closed_at FROM resumes WHERE id = ?", (resume_id,)
+        ).fetchone()
+        if row is None or row["closed_at"] is not None or row["match_result"] != NO:
+            continue
+        facts = _facts(conn, resume_id)
+        for job_id in jobs:
+            if job_id == row["job_id"] or not required[job_id]:
+                continue
+            if all(judge(c, facts).verdict == YES for c in required[job_id]):
+                out.append(resume_id)
+                break
+    return out
