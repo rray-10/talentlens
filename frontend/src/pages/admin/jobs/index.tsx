@@ -1,8 +1,9 @@
 // P07 職缺設定（線框）：Excel 匯入職缺條件、職缺列表、條件明細（唯讀）。
 // 職缺本身在人資系統開設，本系統不新增職缺（「新增職缺」停用）。
+// 職缺狀態以開關切換開放／關閉（POST /admin/jobs/{id}/open、/close）。
 import { useState } from 'react';
-import { Button, Drawer, Table, Tag, Typography } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { Button, Drawer, Switch, Table, Tooltip, Typography, message } from 'antd';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { jobsApi, type JobConditionItem, type JobListItem } from '../../../api/jobs';
 import { ApiError } from '../../../api/client';
 import { AdminTabs } from '../../../features/admin/AdminTabs';
@@ -12,6 +13,7 @@ import { PageHeader } from '../../../components/PageHeader';
 import { EMPTY_TEXT, formatDate } from '../../../lib/format';
 
 const JOBS_KEY = ['admin', 'jobs'] as const;
+const OPEN_GREEN = '#7AC943'; // 職缺狀態開關「開」的顏色
 
 function errorText(error: unknown): string {
   return error instanceof ApiError ? error.message : '系統忙碌，請稍後再試';
@@ -42,6 +44,15 @@ function ConditionTable({ items }: { items: JobConditionItem[] }) {
 
 export function AdminJobsPage() {
   const [openId, setOpenId] = useState<number | null>(null);
+  const queryClient = useQueryClient();
+  const toggleOpen = useMutation({
+    mutationFn: ({ id, open }: { id: number; open: boolean }) => (open ? jobsApi.open(id) : jobsApi.close(id)),
+    onSuccess: (_, { open }) => {
+      void message.success(open ? '職缺已開放' : '職缺已關閉');
+      void queryClient.invalidateQueries({ queryKey: JOBS_KEY });
+    },
+    onError: (error) => void message.error(errorText(error)),
+  });
   const query = useQuery({ queryKey: JOBS_KEY, queryFn: jobsApi.list });
   const conditions = useQuery({
     queryKey: [...JOBS_KEY, openId, 'conditions'],
@@ -56,9 +67,14 @@ export function AdminJobsPage() {
       <PageHeader
         title="職缺設定"
         extra={
-          <Button disabled title="請在人資系統開設職缺">
-            新增職缺
-          </Button>
+          // 停用的按鈕不觸發滑鼠事件，提示要掛在外層 span 上才會出現
+          <Tooltip title="請在人資系統開設職缺">
+            <span style={{ display: 'inline-block', cursor: 'not-allowed' }}>
+              <Button disabled style={{ pointerEvents: 'none' }}>
+                新增職缺
+              </Button>
+            </span>
+          </Tooltip>
         }
       />
       <AdminTabs />
@@ -95,10 +111,20 @@ export function AdminJobsPage() {
             },
             { title: '開缺日', key: 'opened', width: 110, render: (_, job) => (job.opened_at ? formatDate(job.opened_at) : EMPTY_TEXT) },
             {
-              title: '狀態',
+              title: '職缺狀態',
               key: 'status',
-              width: 80,
-              render: (_, job) => (job.is_open ? <Tag color="green">開放</Tag> : <Tag>關閉</Tag>),
+              width: 90,
+              render: (_, job) => (
+                <Switch
+                  checked={job.is_open}
+                  checkedChildren="開"
+                  unCheckedChildren="關"
+                  style={job.is_open ? { backgroundColor: OPEN_GREEN } : undefined}
+                  aria-label={`${job.title}：${job.is_open ? '開' : '關'}`}
+                  loading={toggleOpen.isPending && toggleOpen.variables?.id === job.id}
+                  onChange={(open) => toggleOpen.mutate({ id: job.id, open })}
+                />
+              ),
             },
           ]}
         />
