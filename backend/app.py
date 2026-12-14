@@ -43,6 +43,8 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     from backend.features.jobs.conditions import router as job_conditions_router  # 職缺條件匯入（P07）
 
     app.include_router(job_conditions_router, prefix="/api")
+    from backend.features.resumes.history_import import router as candidate_history_router  # 歷史紀錄匯入（設定）
+    app.include_router(candidate_history_router, prefix="/api")
     if os.environ.get("TL_DEV_PARSE_LOG") == "1":  # 開發用解析紀錄檢視頁；上線前移除（README「開發用：解析紀錄」）
         from backend.features.importer.dev_parse_log import router as dev_parse_log_router
 
