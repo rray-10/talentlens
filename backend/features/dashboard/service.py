@@ -29,6 +29,28 @@ LIVE_BASE = "r.closed_at IS NULL"
 # 統計用的結果列表，依流程順序列出：先配對結果，再流程階段
 STATUSES = ("待確認", "不符合", "待聯繫", "已聯繫", "已安排面試", "錄取", "未錄取")
 
+# 有效招募成果（以目前狀態判斷，追蹤至統計當下，不受收件期間以外的事件影響）
+EFFECTIVE_MATCHED = "r.match_result = '符合'"
+# 面試：目前在已安排面試或錄取（錄取視為已先經過面試）；或目前為未錄取，且最近一次進入未錄取是從已安排面試來的
+EFFECTIVE_INTERVIEW = (
+    "(r.stage IN ('已安排面試','錄取') OR (r.stage = '未錄取' AND EXISTS ("
+    "SELECT 1 FROM status_history h WHERE h.resume_id = r.id AND h.event = '流程變更'"
+    " AND h.old_value = '已安排面試' AND h.new_value = '未錄取')))"
+)
+EFFECTIVE_HIRED = "r.stage = '錄取'"
+
+# 結案原因：資料值 → 畫面顯示名稱；固定列出，沒有資料的標 0
+CLOSE_REASON_LABELS = (
+    ("不符資格", "不符資格"),
+    ("未回覆", "未回覆"),
+    ("求職者婉拒", "求職者婉拒"),
+    ("非應徵信", "非應徵信"),
+    ("其他", "其他"),
+    ("已轉介", "已轉介"),
+    ("已錄取", "錄取"),
+    ("未錄取", "未錄取"),
+)
+
 
 # 統計錯誤統一用 AppError 的子類（可帶 HTTP 狀態碼）；保留舊名稱方便測試與既有程式
 StatsError = AppError
@@ -159,6 +181,61 @@ def cards(conn: sqlite3.Connection, user_id: int, today: date) -> dict:
 # ---------------------------------------------------------------------------
 # 近四週每週收件數（週一至週日；本週標示 current）
 # ---------------------------------------------------------------------------
+def _trend_buckets(start: date, end: date, granularity: str) -> list[tuple[date, date]]:
+    """與前端 trend.ts 相同的分桶：週為連續七天（最後一段截在迄日）；月為曆月（最後一段不截）。"""
+    out: list[tuple[date, date]] = []
+    if granularity == "week":
+        s = start
+        while s <= end:
+            out.append((s, min(s + timedelta(days=6), end)))
+            s += timedelta(days=7)
+    else:
+        s = start.replace(day=1)
+        while s <= end:
+            nxt = (s.replace(day=28) + timedelta(days=4)).replace(day=1)
+            out.append((s, nxt - timedelta(days=1)))
+            s = nxt
+    return out
+
+
+def trend_range(
+    conn: sqlite3.Connection,
+    user_id: int,
+    today: date,
+    start: date,
+    end: date,
+    granularity: str,
+    job_ids: Optional[Sequence[int]] = None,
+) -> list[dict]:
+    """收件趨勢：任意起迄日、週或月分桶。尚未到達的分桶回傳 count=None（留空，不是 0）。"""
+    if end < start:
+        raise InvalidInput("迄日不可早於起日")
+    if (end - start).days + 1 > 400:
+        raise InvalidInput("趨勢區間最長約一年")
+    scope, sp = _scope(conn, user_id)
+    jobs_sql, jp = _job_filter(job_ids)
+    out = []
+    for b_start, b_end in _trend_buckets(start, end, granularity):
+        future = b_start > today
+        count = None
+        if not future:
+            count = conn.execute(
+                f"""SELECT COUNT(*) FROM resumes r
+                    WHERE {RECEIVED_BASE}{scope}{jobs_sql}
+                      AND r.received_at >= ? AND r.received_at < ?""",
+                sp + jp + (f"{b_start.isoformat()} 00:00:00", f"{(b_end + timedelta(days=1)).isoformat()} 00:00:00"),
+            ).fetchone()[0]
+        out.append(
+            {
+                "start": b_start.isoformat(),
+                "end": b_end.isoformat(),
+                "count": count,
+                "current": b_start <= today <= b_end,
+            }
+        )
+    return out
+
+
 def weekly_trend(
     conn: sqlite3.Connection,
     user_id: int,
@@ -235,16 +312,24 @@ def _close_reasons(
     period: Period,
     job_ids: Optional[Sequence[int]],
 ) -> list[dict]:
+    """結案原因：收件母體內目前已結案的履歷，固定列出八項（沒有資料為 0），依筆數由高到低。"""
     scope, sp = _scope(conn, user_id)
     jobs_sql, jp = _job_filter(job_ids)
     rows = conn.execute(
-        f"""SELECT r.close_reason AS label, COUNT(*) AS n FROM resumes r
+        f"""SELECT r.close_reason AS reason, COUNT(*) AS n FROM resumes r
             WHERE {RECEIVED_BASE}{scope}{jobs_sql}
-              AND r.closed_at IS NOT NULL AND r.closed_at >= ? AND r.closed_at < ?
-            GROUP BY r.close_reason ORDER BY n DESC""",
+              AND r.received_at >= ? AND r.received_at < ? AND r.closed_at IS NOT NULL
+            GROUP BY r.close_reason""",
         sp + jp + (period.lo, period.hi),
     ).fetchall()
-    return [{"label": r["label"], "count": r["n"]} for r in rows]
+    counts = {r["reason"]: r["n"] for r in rows}
+    out = [
+        {"key": key, "label": label, "count": counts.get(key, 0)}
+        for key, label in CLOSE_REASON_LABELS
+    ]
+    # 依筆數由高到低；同筆數維持上面的固定順序
+    out.sort(key=lambda row: -row["count"])
+    return out
 
 
 def _status_counts(
@@ -274,7 +359,7 @@ def funnel(
     period: Period,
     job_ids: Optional[Sequence[int]] = None,
 ) -> dict:
-    """漏斗：所選期間收到的履歷為同一批，計算每批曾到達的最高階段。
+    """漏斗：所選期間收到的履歷為同一批，以目前狀態計算有效成果（不受期間以外的事件影響）。
 
     回傳總計與每個職缺的列。轉換率由「合併後的人數」相除得出，不平均百分比。
     """
@@ -284,17 +369,13 @@ def funnel(
     cohort_params = sp + jp + (period.lo, period.hi)
     rows = conn.execute(
         f"""SELECT r.job_id AS job_id, COUNT(*) AS received,
-              SUM(r.match_result = '符合') AS matched,
-              SUM(EXISTS (SELECT 1 FROM status_history h
-                          WHERE h.resume_id = r.id AND h.event = '流程變更' AND h.new_value = '已安排面試'
-                            AND h.changed_at < ?)) AS interview,
-              SUM(EXISTS (SELECT 1 FROM status_history h
-                          WHERE h.resume_id = r.id AND h.event = '流程變更' AND h.new_value = '錄取'
-                            AND h.changed_at < ?)) AS hired
+              SUM({EFFECTIVE_MATCHED}) AS matched,
+              SUM({EFFECTIVE_INTERVIEW}) AS interview,
+              SUM({EFFECTIVE_HIRED}) AS hired
             FROM resumes r
             WHERE {cohort_where}
             GROUP BY r.job_id""",
-        (period.hi, period.hi) + cohort_params,
+        cohort_params,
     ).fetchall()
 
     titles = {
@@ -343,32 +424,27 @@ def visible_jobs(conn: sqlite3.Connection, user_id: int) -> list[dict]:
     return [{"id": r["id"], "title": r["title"]} for r in rows]
 
 
-def by_source(
+def _breakdown(
     conn: sqlite3.Connection,
     user_id: int,
     period: Period,
-    job_ids: Optional[Sequence[int]] = None,
-) -> dict:
-    """履歷來源報表：每個來源的收到／符合／面試中／錄取人數與轉換率，另有總計。"""
+    job_ids: Optional[Sequence[int]],
+    group_sql: str,
+    label_sql: str,
+) -> list[dict]:
+    """依 group_sql 分組的有效成果計數（與漏斗相同的定義）。"""
     scope, sp = _scope(conn, user_id)
     jobs_sql, jp = _job_filter(job_ids)
-    cohort_where = f"{RECEIVED_BASE}{scope}{jobs_sql} AND r.received_at >= ? AND r.received_at < ?"
-    cohort_params = sp + jp + (period.lo, period.hi)
     rows = conn.execute(
-        f"""SELECT COALESCE(r.source, '未填寫') AS source, COUNT(*) AS received,
-              SUM(r.match_result = '符合') AS matched,
-              SUM(EXISTS (SELECT 1 FROM status_history h
-                          WHERE h.resume_id = r.id AND h.event = '流程變更' AND h.new_value = '已安排面試'
-                            AND h.changed_at < ?)) AS interview,
-              SUM(EXISTS (SELECT 1 FROM status_history h
-                          WHERE h.resume_id = r.id AND h.event = '流程變更' AND h.new_value = '錄取'
-                            AND h.changed_at < ?)) AS hired
+        f"""SELECT {group_sql} AS gk, {label_sql} AS label, COUNT(*) AS received,
+              SUM({EFFECTIVE_MATCHED}) AS matched,
+              SUM({EFFECTIVE_INTERVIEW}) AS interview,
+              SUM({EFFECTIVE_HIRED}) AS hired
             FROM resumes r
-            WHERE {cohort_where}
-            GROUP BY COALESCE(r.source, '未填寫')""",
-        (period.hi, period.hi) + cohort_params,
+            WHERE {RECEIVED_BASE}{scope}{jobs_sql} AND r.received_at >= ? AND r.received_at < ?
+            GROUP BY {group_sql}""",
+        sp + jp + (period.lo, period.hi),
     ).fetchall()
-    totals = {"received": 0, "matched": 0, "interview": 0, "hired": 0}
     out = []
     for r in rows:
         counts = {
@@ -377,11 +453,63 @@ def by_source(
             "interview": r["interview"] or 0,
             "hired": r["hired"] or 0,
         }
+        out.append({"key": r["gk"], "label": r["label"], **counts, "rates": _stage_rates(counts)})
+    return out
+
+
+def _total(rows: list[dict]) -> dict:
+    totals = {"received": 0, "matched": 0, "interview": 0, "hired": 0}
+    for row in rows:
         for key in totals:
-            totals[key] += counts[key]
-        out.append({"source": r["source"], **counts, "rates": _stage_rates(counts)})
-    out.sort(key=lambda row: -row["received"])
-    return {"total": {**totals, "rates": _stage_rates(totals)}, "by_source": out}
+            totals[key] += row[key]
+    return {**totals, "rates": _stage_rates(totals)}
+
+
+def by_source(
+    conn: sqlite3.Connection,
+    user_id: int,
+    period: Period,
+    job_ids: Optional[Sequence[int]] = None,
+) -> dict:
+    """履歷來源報表：各來源的收到／符合／面試／錄取與轉換率，另有總計（與漏斗同一定義）。"""
+    rows = _breakdown(
+        conn, user_id, period, job_ids,
+        group_sql="COALESCE(r.source, '未填寫')",
+        label_sql="COALESCE(r.source, '未填寫')",
+    )
+    out = []
+    for row in rows:
+        out.append({"source": row["label"], **{k: row[k] for k in ("received", "matched", "interview", "hired", "rates")}})
+    out.sort(key=lambda row: (-row["received"], row["source"]))
+    return {"total": _total(rows), "by_source": out}
+
+
+def cross(
+    conn: sqlite3.Connection,
+    user_id: int,
+    period: Period,
+    job_ids: Optional[Sequence[int]] = None,
+) -> dict:
+    """職缺 × 來源的交叉統計（真實資料）。列為職缺，欄為來源；各格為分子分母計數。"""
+    rows = _breakdown(
+        conn, user_id, period, job_ids,
+        group_sql="COALESCE(CAST(r.job_id AS TEXT), 'none') || '|' || COALESCE(r.source, '未填寫')",
+        label_sql="COALESCE(CAST(r.job_id AS TEXT), '') || '|' || COALESCE(r.source, '未填寫')",
+    )
+    titles = {r["id"]: r["title"] for r in conn.execute("SELECT id, title FROM jobs").fetchall()}
+    cells = []
+    for row in rows:
+        job_key, source = row["label"].split("|", 1)
+        job_id = int(job_key) if job_key else None
+        cells.append(
+            {
+                "job_id": job_id,
+                "title": titles.get(job_id, "未分類") if job_id is not None else "未分類",
+                "source": source,
+                **{k: row[k] for k in ("received", "matched", "interview", "hired", "rates")},
+            }
+        )
+    return {"cells": cells}
 
 
 def report(
@@ -405,6 +533,7 @@ def report(
         "funnel": funnel(conn, user_id, period, job_ids),
         "previous_funnel": None if prev is None else funnel(conn, user_id, prev, job_ids),
         "sources": by_source(conn, user_id, period, job_ids),
+        "cross": cross(conn, user_id, period, job_ids),
         # 資料時間：統計查詢當下的台北時間（各狀態人數為目前狀態，需標示）
         "generated_at": datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M"),
     }

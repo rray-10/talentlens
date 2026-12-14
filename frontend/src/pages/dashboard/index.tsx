@@ -1,15 +1,15 @@
 // P02 首頁（儀表板）：即時工作概況（四張卡片）、收件趨勢與週報統計。
 // 不顯示大標題；頁面識別由導覽與 document 標題提供。資料來自 /api/dashboard，見 features/dashboard/dashboardService.ts。
 import { useMemo, useState } from 'react';
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import { message, Skeleton, Space, Typography } from 'antd';
 import { ErrorPanel } from '../../components/ErrorPanel';
 import { useAuthContext } from '../../auth/AuthProvider';
 import { StatCards } from '../../features/dashboard/StatCards';
-import { TrendChart, type TrendControls } from '../../features/dashboard/TrendChart';
-import { addDays, compareRangeFor, makeBuckets, mockCount, rangeForPreset, type Bucket } from '../../features/dashboard/trend';
+import { TrendChart, type TrendControls, type TrendSeries } from '../../features/dashboard/TrendChart';
+import { addDays, compareRangeFor, rangeForPreset } from '../../features/dashboard/trend';
 import { WeeklyReport } from '../../features/dashboard/WeeklyReport';
-import { downloadReportPdf, getCards, getJobs, getReport, getTrend, type CompareSpec } from '../../features/dashboard/dashboardService';
+import { downloadReportPdf, getCards, getJobs, getReport, getTrendRange, type CompareSpec } from '../../features/dashboard/dashboardService';
 import { lastWeekPeriod, taipeiToday, validatePeriod } from '../../features/dashboard/period';
 import type { Period } from '../../features/dashboard/types';
 
@@ -23,7 +23,7 @@ export function DashboardPage() {
   const [trendControls, setTrendControls] = useState<TrendControls>(() => ({
     preset: 'weeks4',
     custom: { start: addDays(today, -29), end: today },
-    jobId: null,
+    jobIds: [],
     compareMode: 'off',
     compareStart: addDays(today, -365),
   }));
@@ -34,12 +34,26 @@ export function DashboardPage() {
 
   const jobsQuery = useQuery({ queryKey: ['dashboard', 'jobs'], queryFn: getJobs });
   const cardsQuery = useQuery({ queryKey: ['dashboard', 'cards'], queryFn: getCards });
-  // 收件趨勢：近四週為真資料（/api/dashboard/trend）；其餘期間與比較期為示意資料（見 trend.ts）
-  const trendJobId = trendControls.jobId;
-  const trendQuery = useQuery({
-    queryKey: ['dashboard', 'trend', trendJobId ?? 'all'],
-    queryFn: () => getTrend(trendJobId === null ? [] : [trendJobId]),
-    enabled: trendControls.preset === 'weeks4',
+  // 收件趨勢：全部來自後端（/api/dashboard/trend/range）；分桶與比較期在後端計算
+  const trendJobIds = trendControls.jobIds;
+  const { range, granularity } = rangeForPreset(trendControls.preset, today, trendControls.custom);
+  const compareRange = compareRangeFor(trendControls.compareMode, range, trendControls.compareStart);
+  // 多選職缺時每個職缺各一條線：每個職缺各查一次（未選職缺則查全部總計）
+  const seriesIds: Array<number | null> = trendJobIds.length > 1 ? trendJobIds : [trendJobIds[0] ?? null];
+  const trendQueries = useQueries({
+    queries: seriesIds.map((id) => ({
+      queryKey: ['dashboard', 'trend', range.start, range.end, granularity, id ?? 'all'],
+      queryFn: () => getTrendRange(range, granularity, id === null ? [] : [id]),
+      placeholderData: keepPreviousData,
+    })),
+  });
+  const compareTrendQueries = useQueries({
+    queries: seriesIds.map((id) => ({
+      queryKey: ['dashboard', 'trend', 'compare', compareRange?.start ?? '', compareRange?.end ?? '', granularity, id ?? 'all'],
+      queryFn: () => getTrendRange(compareRange!, granularity, id === null ? [] : [id]),
+      enabled: compareRange !== null,
+      placeholderData: keepPreviousData,
+    })),
   });
   const reportQuery = useQuery({
     queryKey: ['dashboard', 'report', period.start, period.end, reportJobIds, weeklyCompare.mode, weeklyCompare.start],
@@ -63,23 +77,16 @@ export function DashboardPage() {
     onError: (error: Error) => message.error(`匯出失敗：${error.message}`),
   });
 
-  // 依期間與比較設定算出本期與比較期的分桶
-  const { range, granularity } = rangeForPreset(trendControls.preset, today, trendControls.custom);
-  const buckets = makeBuckets(range, granularity, today);
-  const compareRange = compareRangeFor(trendControls.compareMode, range, trendControls.compareStart);
-  const compareBuckets = compareRange ? makeBuckets(compareRange, granularity, today) : null;
-  const jobKey = String(trendJobId ?? 'all');
-  const currentBuckets: Bucket[] = buckets.map((b, i) => ({
-    ...b,
-    count:
-      trendControls.preset === 'weeks4'
-        ? (trendQuery.data?.[i]?.count ?? null)
-        : mockCount(b.start, `${jobKey}|${trendControls.preset}`),
+  const jobTitle = (id: number | null): string =>
+    id === null ? '全部職缺（總計）' : (jobsQuery.data?.find((j) => j.id === id)?.title ?? `職缺 ${id}`);
+  const trendSeries: TrendSeries[] = seriesIds.map((id, i) => ({
+    key: String(id ?? 'all'),
+    label: jobTitle(id),
+    color: `var(--tl-series-${i % 6})`,
+    current: trendQueries[i]?.data ?? [],
+    compare: compareRange ? (compareTrendQueries[i]?.data ?? []) : null,
   }));
-  const compareBucketsWithCount: Bucket[] | null = compareBuckets
-    ? compareBuckets.map((b) => ({ ...b, count: mockCount(b.start, `cmp|${jobKey}|${trendControls.compareMode}`) }))
-    : null;
-  const usesMock = trendControls.preset !== 'weeks4' || compareRange !== null;
+  const trendFailed = trendQueries.some((q) => q.error !== null) || compareTrendQueries.some((q) => q.error !== null);
 
   return (
     <Space direction="vertical" size={32} style={{ width: '100%' }}>
@@ -100,12 +107,11 @@ export function DashboardPage() {
             controls={trendControls}
             onControlsChange={(patch) => setTrendControls((prev) => ({ ...prev, ...patch }))}
             jobs={jobsQuery.data ?? []}
-            current={currentBuckets}
-            compare={compareBucketsWithCount}
+            series={trendSeries}
             granularity={granularity}
             compareText={compareRange ? `${compareRange.start.replace(/-/g, '/')}–${compareRange.end.replace(/-/g, '/')}` : null}
-            mockNotice={usesMock ? '示意資料：近半年、近一年、自訂期間與比較期尚未接上後端，數字為示意。' : null}
-            error={trendControls.preset === 'weeks4' && trendQuery.error !== null}
+            mockNotice={null}
+            error={trendFailed}
           />
         </Space>
       </section>
