@@ -136,6 +136,7 @@ def test_item_fields(client: TestClient, add_resume: ResumeFactory) -> None:
         "recruiter": "林佳慧",
         "parse_failed": False,
         "needs_manual_fill": True,
+        "missing_fields": [],
         "is_read": False,
     }
 
@@ -284,3 +285,14 @@ def test_referrable_needs_another_open_job_that_fits(client: TestClient, add_res
     # 沒有其他開放職缺可以符合 → 不可轉介（可轉介需要另一個職缺的必要條件全部符合）
     add_resume(match_result="不符合")
     assert ids(client, match_result=["可轉介"]) == []
+
+
+def test_parse_failed_item_lists_missing_required_fields(client: TestClient, add_resume: ResumeFactory) -> None:
+    # 解析失敗的列列出缺的必要欄位（與詳情頁相同）；未解析失敗的列不計算
+    failed = add_resume(parse_failed=1, name=None, email="f@example.com", phone="0912345678", school=None,
+                        major=None, degree=None)
+    ok = add_resume(name="正常", email="ok@example.com", phone="0912345679", school="某大學", major="資工",
+                    degree="學士", parse_failed=0)
+    items = {item["id"]: item for item in client.get("/api/resumes", params=WIDE, headers=as_user(ADMIN)).json()["items"]}
+    assert items[failed]["missing_fields"] == ["姓名", "學校", "最高學歷", "科系", "工作經歷", "技能"]
+    assert items[ok]["missing_fields"] == []
