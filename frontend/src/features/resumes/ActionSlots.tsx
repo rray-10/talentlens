@@ -9,8 +9,9 @@
 //   ArchiveButton       P04 動作列「封存」           → 欣芮（US-12）
 //   RestoreButton       P04 已封存時的「還原」        → 欣芮（US-13）
 //   ExportExcelButton   P03 Page Header「匯出 Excel」 → wei
+//   SyncEmailsButton    P03 Page Header「同步信件」   → wei
 import { useState } from 'react';
-import { Button, Modal, Tooltip, message } from 'antd';
+import { Button, Modal, Tooltip, Typography, message } from 'antd';
 import { ApiError } from '../../api/client';
 import {
   archiveResume,
@@ -20,7 +21,8 @@ import {
   type ResumeListParams,
 } from '../../api/resumes';
 import { ReasonModal } from '../../components/ReasonModal';
-import { ImportEmailsModal } from '../importer/ImportEmailsModal';
+import { syncMailbox, type SyncResult } from '../../api/imports';
+import { ImportEmailsModal, ImportResultView } from '../importer/ImportEmailsModal';
 import { ARCHIVE_REASONS, type ArchiveReason } from '../../lib/constants';
 
 function Placeholder({
@@ -53,7 +55,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 /**
- * 交給 wei 的功能預留按鈕（匯出所選、同步信件）。
+ * 交給 wei 的功能預留按鈕（匯出所選）。
  * 灰色、hover 顯示「wei 開發中」，點擊只跳出同樣的提示；不是 disabled，所以提示才能觸發。
  * 接上功能時：替換這個元件的 onClick 與樣式即可，頁面不用改。
  */
@@ -109,6 +111,74 @@ export function ExportExcelButton({ params, disabled = false }: ExportExcelButto
     <Button loading={loading} disabled={disabled} onClick={() => void download()}>
       匯出 Excel
     </Button>
+  );
+}
+
+export interface SyncEmailsButtonProps {
+  /** 同步完成且有新資料時呼叫，P03 會重新查詢列表 */
+  onDone: () => void;
+}
+
+/** 同步後的提示；沒有新信時只顯示提示，不開結果彈窗 */
+function hasNews(result: SyncResult): boolean {
+  return result.added + result.followup + result.unreadable > 0 || result.has_more;
+}
+
+/** 從收信信箱抓新信（與每日 09:00 排程同一個流程）；有新資料時顯示結果摘要 */
+export function SyncEmailsButton({ onDone }: SyncEmailsButtonProps) {
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<SyncResult | undefined>(undefined);
+
+  const sync = async () => {
+    setLoading(true);
+    try {
+      const summary = await syncMailbox();
+      if (hasNews(summary)) {
+        setResult(summary);
+      } else {
+        message.info('沒有新的履歷信件');
+      }
+    } catch (error) {
+      message.error(errorText(error, '同步失敗，請稍後再試'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const finish = () => {
+    setResult(undefined);
+    onDone();
+  };
+
+  return (
+    <>
+      <Button loading={loading} onClick={() => void sync()}>
+        同步信件
+      </Button>
+      <Modal
+        open={result !== undefined}
+        title="同步信件結果"
+        width={640}
+        onCancel={finish}
+        footer={[
+          <Button key="done" type="primary" onClick={finish}>
+            完成
+          </Button>,
+        ]}
+        destroyOnClose
+      >
+        {result !== undefined && (
+          <>
+            {result.has_more && (
+              <Typography.Paragraph type="warning">
+                信件較多，本次只處理了一部分；請再按一次「同步信件」繼續。
+              </Typography.Paragraph>
+            )}
+            <ImportResultView result={result} hiddenOutcomes={['已存在略過']} />
+          </>
+        )}
+      </Modal>
+    </>
   );
 }
 
