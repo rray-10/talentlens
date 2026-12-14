@@ -382,8 +382,26 @@ export interface ResumeNote {
   created_at: string;
 }
 
+/** 歷史比對中的一筆（投遞、面試或任職） */
+export interface HistoryCheckEntry {
+  date: string | null;
+  /** 任職迄日（只有任職有） */
+  ended_on?: string | null;
+  job_title: string | null;
+  outcome: string | null;
+}
+
+/** 歷史比對：依 Email 或手機同一人撈出；黑名單只回傳是否命中 */
+export interface HistoryCheck {
+  applications: HistoryCheckEntry[];
+  interviews: HistoryCheckEntry[];
+  employment: HistoryCheckEntry[];
+  blacklist_hit: boolean;
+}
+
 export interface ResumeDetail {
   resume: ResumeDetailFields;
+  history_check: HistoryCheck;
   /** 待人工補填的欄位名稱（依實際內容判斷，空白即列入）；空陣列代表不需要補填 */
   missing_fields: string[];
   /** 配對結果為「可轉介」（不符合、未結案，且有其他開放職缺可以符合） */
