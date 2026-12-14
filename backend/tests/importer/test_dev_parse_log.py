@@ -41,7 +41,7 @@ def test_on_records_parser_and_outcome_without_raw_message_id(
     conn.commit()
     (row,) = runs(conn)
     assert row["outcome"] == result.outcome == "新增"
-    assert row["parser"] == "A 人力銀行"
+    assert row["parser"] == "104"  # 寫入前統一為新的平台名稱（見 store.normalize_source）
     assert row["ai_provider"] is None  # 沒有 AI
     assert row["fields_filled"] and row["fields_filled"] > 0
     assert row["duration_ms"] >= 0

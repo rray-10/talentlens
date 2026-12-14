@@ -12,6 +12,7 @@ export type RouteKey =
   | 'archived'
   | 'adminAccounts'
   | 'adminJobs'
+  | 'adminHistory'
   | 'forbidden'
   | 'devParseLog' // DEV-PARSE-LOG 開發用（上線前移除）
   | 'notFound';
@@ -63,6 +64,11 @@ export const ROUTE_CONFIG: readonly RouteEntry[] = [
   {
     key: 'adminJobs',
     path: '/admin/jobs',
+    roles: ['admin'],
+  },
+  {
+    key: 'adminHistory',
+    path: '/admin/history',
     roles: ['admin'],
   },
   // DEV-PARSE-LOG 開發用（上線前移除）

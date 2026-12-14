@@ -45,7 +45,7 @@ def test_forward_uses_original_platform_and_time(conn: sqlite3.Connection) -> No
     result = store.import_eml(conn, _forward_of_c())
     assert result.outcome == "新增"
     row = conn.execute("SELECT * FROM resumes WHERE id = ?", (result.resume_id,)).fetchone()
-    assert row["source"] == "C 打工平台"  # 不是「轉寄人」
+    assert row["source"] == "小雞上工"  # 原始平台（舊名稱 C 打工平台），不是「轉寄人」
     assert row["name"] == "陳小美"
     assert row["received_at"] == "2026-09-30 20:15:00"  # 原始投遞時間，不是轉寄的 10/04
     assert "amy.lin@company.example.com" in row["referrer"]

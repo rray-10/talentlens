@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { Button, Descriptions, Space, Tag, Typography } from 'antd';
 import type { LanguageSkill, ResumeDetail, WorkExperience } from '../../api/resumes';
 import { UNPARSED_TEXT, formatDateTime } from '../../lib/format';
+import { isManual } from './resumeFields';
 
 function Unparsed() {
   return <Typography.Text type="secondary">{UNPARSED_TEXT}</Typography.Text>;
@@ -110,7 +111,17 @@ function Autobiography({ value }: { value: string | null }) {
   );
 }
 
-function Group({ title, items }: { title: string; items: { label: string; value: ReactNode }[] }) {
+/** 欄位：required 為必要欄位（標示「必要」）；missingText 有值代表必要欄位未解析，會以紅字顯示 */
+interface FieldItem {
+  label: string;
+  value: ReactNode;
+  required?: boolean;
+  missingText?: string | null;
+  /** 對應的欄位名稱（後端），用來標示人工修改 */
+  keys?: string[];
+}
+
+function Group({ title, items, manual }: { title: string; items: FieldItem[]; manual: string[] }) {
   return (
     <Descriptions
       title={title}
@@ -120,13 +131,31 @@ function Group({ title, items }: { title: string; items: { label: string; value:
       labelStyle={{ width: 160, whiteSpace: 'nowrap', fontWeight: 500 }}
       contentStyle={{ wordBreak: 'break-word' }}
       style={{ marginBottom: 20 }}
-      items={items.map((item) => ({ key: item.label, label: item.label, children: item.value }))}
+      items={items.map((item) => ({
+        key: item.label,
+        label: (
+          <Space size={4}>
+            {item.label}
+            {item.required ? <Tag color={item.missingText ? 'red' : 'blue'}>必要</Tag> : null}
+            {item.keys && isManual(manual, ...item.keys) ? <Tag color="orange">人工修改</Tag> : null}
+          </Space>
+        ),
+        children: item.missingText ? <Typography.Text type="danger">{item.missingText}</Typography.Text> : item.value,
+      }))}
     />
   );
 }
 
+/** 必要欄位未解析的提示：列出哪些欄位（例如「未解析（必填）：學校、科系」）；都有值則為 null */
+function gapText(missing: Set<string>, labels: string[]): string | null {
+  const hit = labels.filter((label) => missing.has(label));
+  return hit.length === 0 ? null : `未解析（必填）：${hit.join('、')}`;
+}
+
 export function ParsedFields({ detail }: { detail: ResumeDetail }) {
   const r = detail.resume;
+  const missing = new Set(detail.missing_fields);
+  const manual = detail.manual_fields;
   const education = [r.school, r.major, r.degree, r.graduation_year]
     .filter((v) => v !== null && v !== '')
     .join('／');
@@ -135,6 +164,7 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
   return (
     <div>
       <Group
+        manual={manual}
         title="來源"
         items={[
           { label: '來源管道', value: show(r.source) },
@@ -147,47 +177,64 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
         ]}
       />
       <Group
+        manual={manual}
         title="基本資料"
         items={[
-          { label: '姓名', value: show(r.name) },
-          { label: '英文姓名', value: show(r.english_name) },
-          { label: 'Email', value: show(r.email) },
-          { label: '手機', value: show(r.phone) },
-          { label: '居住地', value: show(r.residence) },
-          { label: '就業狀態', value: show(r.employment_status) },
+          { label: '姓名', keys: ['name'], value: show(r.name), required: true, missingText: gapText(missing, ['姓名']) },
+          { label: '英文姓名', keys: ['english_name'], value: show(r.english_name) },
+          { label: 'Email', keys: ['email'], value: show(r.email), required: true, missingText: gapText(missing, ['Email']) },
+          { label: '手機', keys: ['phone'], value: show(r.phone), required: true, missingText: gapText(missing, ['手機']) },
+          { label: '居住地', keys: ['residence'], value: show(r.residence) },
+          { label: '就業狀態', keys: ['employment_status'], value: show(r.employment_status) },
         ]}
       />
       <Group
+        manual={manual}
         title="求職條件"
         items={[
-          { label: '工作性質', value: show(r.work_type) },
-          { label: '希望待遇', value: show(r.expected_salary) },
-          { label: '可上班日', value: show(r.available_date) },
-          { label: '希望工作地點', value: show(r.desired_location) },
-          { label: '可排班時段', value: show(r.available_shifts) },
-          { label: '聯絡時段', value: show(r.contact_time) },
+          { label: '工作性質', keys: ['work_type'], value: show(r.work_type) },
+          { label: '希望待遇', keys: ['expected_salary'], value: show(r.expected_salary) },
+          { label: '可上班日', keys: ['available_date'], value: show(r.available_date) },
+          { label: '希望工作地點', keys: ['desired_location'], value: show(r.desired_location) },
+          { label: '可排班時段', keys: ['available_shifts'], value: show(r.available_shifts) },
+          { label: '聯絡時段', keys: ['contact_time'], value: show(r.contact_time) },
         ]}
       />
       <Group
+        manual={manual}
         title="學歷"
         items={[
-          { label: '最高學歷', value: show(education) },
-          { label: '其他進修', value: multiline(r.other_education) },
+          {
+            label: '最高學歷', keys: ['school', 'major', 'degree', 'graduation_year'],
+            value: show(education),
+            required: true,
+            missingText: gapText(missing, ['學校', '科系', '最高學歷']),
+          },
+          { label: '其他進修', keys: ['other_education'], value: multiline(r.other_education) },
         ]}
       />
       <Group
+        manual={manual}
         title="經歷"
         items={[
-          { label: '總年資', value: show(r.experience_range) },
+          { label: '總年資', keys: ['experience_range'], value: show(r.experience_range) },
           { label: '最近一份工作', value: latest === undefined ? <Unparsed /> : workSummary(latest) },
-          { label: '工作經歷', value: <WorkList items={detail.work_experiences} /> },
+          {
+            label: '工作經歷', keys: ['work_experiences'],
+            value: <WorkList items={detail.work_experiences} />,
+            required: true,
+            missingText: gapText(missing, ['工作經歷']),
+          },
         ]}
       />
       <Group
+        manual={manual}
         title="能力"
         items={[
           {
-            label: '技能',
+            label: '技能', keys: ['skills'],
+            required: true,
+            missingText: gapText(missing, ['技能']),
             value:
               detail.skills.length === 0 ? (
                 <Unparsed />
@@ -200,7 +247,7 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
               ),
           },
           {
-            label: '語文能力',
+            label: '語文能力', keys: ['languages'],
             value:
               detail.languages.length === 0 ? (
                 <Unparsed />
@@ -212,9 +259,9 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
                 </Space>
               ),
           },
-          { label: '證照', value: multiline(r.certificates) },
-          { label: '個人連結', value: <Links value={r.links} /> },
-          { label: '駕照', value: show(r.driving_license) },
+          { label: '證照', keys: ['certificates'], value: multiline(r.certificates) },
+          { label: '個人連結', keys: ['links'], value: <Links value={r.links} /> },
+          { label: '駕照', keys: ['driving_license'], value: show(r.driving_license) },
         ]}
       />
       <Descriptions

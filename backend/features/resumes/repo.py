@@ -315,10 +315,33 @@ def _select_rows(
     ).fetchall()
 
 
+def _missing_for_failed(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> dict[int, list[str]]:
+    """解析失敗的列：缺哪些必要欄位（與詳情頁相同的規則，見 detail.missing_fields）。其他列不計算。"""
+    from backend.features.resumes.detail import missing_fields
+
+    failed = [r["id"] for r in rows if r["parse_failed"]]
+    if not failed:
+        return {}
+    marks = ",".join("?" for _ in failed)
+    resumes = {
+        r["id"]: dict(r)
+        for r in conn.execute(
+            f"SELECT id, name, email, phone, school, major, degree FROM resumes WHERE id IN ({marks})", failed
+        )
+    }
+    out: dict[int, list[str]] = {}
+    for rid in failed:
+        work = [dict(w) for w in conn.execute("SELECT 1 FROM work_experiences WHERE resume_id = ?", (rid,))]
+        skills = [s[0] for s in conn.execute("SELECT skill FROM resume_skills WHERE resume_id = ?", (rid,))]
+        out[rid] = missing_fields(resumes[rid], work, skills)
+    return out
+
+
 def _to_items(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict[str, object]]:
     from backend.features.resumes.matching import referrable_ids
 
     summaries = condition_summaries(conn, [r["id"] for r in rows])
+    missing = _missing_for_failed(conn, rows)
     # 配對結果「可轉介」：只有不符合且未結案者需要判定
     referrable = set(
         referrable_ids(conn, [r["id"] for r in rows if r["match_result"] == "不符合" and r["closed_at"] is None])
@@ -346,6 +369,8 @@ def _to_items(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict[st
             "recruiter": r["recruiter"],
             "parse_failed": bool(r["parse_failed"]),
             "needs_manual_fill": bool(r["needs_manual_fill"]),
+            # 解析失敗時缺的必要欄位（供解析失敗標籤的提示）
+            "missing_fields": missing.get(r["id"], []),
             "is_read": bool(r["is_read"]),
         }
         for r in rows
