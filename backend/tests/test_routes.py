@@ -68,7 +68,7 @@ class RouteTests(unittest.TestCase):
         self.as_user(1)
         res = self.client.get("/api/dashboard/cards")
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json()["pending"], 5)
+        self.assertEqual(res.json()["matched_contact"], 1)  # 符合且待聯繫
 
     def test_trend_recruiter(self):
         self.as_user(2)

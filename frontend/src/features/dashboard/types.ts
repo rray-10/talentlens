@@ -1,10 +1,10 @@
 // 首頁統計的資料型別。欄位名稱與後端 backend/features/dashboard/service.py 的輸出一致。
 
 export interface DashboardCards {
-  pending: number;
   today_new: number;
+  matched_contact: number;
+  pending_referral: number;
   parse_failed: number;
-  waiting_result: number;
 }
 
 export interface TrendWeek {
@@ -15,6 +15,11 @@ export interface TrendWeek {
 }
 
 export interface Period {
+  start: string; // YYYY-MM-DD，含
+  end: string; // YYYY-MM-DD，含
+}
+
+export interface DateRange {
   start: string; // YYYY-MM-DD，含
   end: string; // YYYY-MM-DD，含
 }

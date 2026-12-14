@@ -1,7 +1,12 @@
-"""首頁統計測試：記憶體內 SQLite、依 schema.sql 建表，不碰 data/app.db。
+"""首頁統計測試：記憶體內 SQLite，依 schema.sql 建表後套用所有 migration（與正式環境相同），不碰 data/app.db。
+
+假資料對應改版後的規則（見 features/dashboard/service.py）：
+- 收到的履歷：origin = 應徵，且結案原因不是「非應徵信」。
+- 即時卡片：只計未結案的履歷。
+- 符合：配對結果為「符合」；流程以 status_history 的「流程變更」紀錄判斷是否到達面試、錄取。
 
 今天固定為 2026-12-07（星期一），上週區間為 2026-11-30 至 2026-12-06。
-執行（於專案根目錄）：python3 -m unittest backend.tests.test_dashboard
+執行（於專案根目錄）：.venv/bin/python -m pytest backend/tests/test_dashboard.py
 """
 
 import sqlite3
@@ -9,6 +14,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
+from backend.db import _apply_migrations
 from backend.features.dashboard.service import (
     Period,
     StatsError,
@@ -23,39 +29,21 @@ TODAY = date(2026, 12, 7)
 LAST_WEEK = Period(date(2026, 11, 30), date(2026, 12, 6))
 
 
-def move(conn, rid, status, when, by):
-    """合法的狀態變更，並把歷程時間設成指定時間（觸發器預設用現在時間）。"""
-    conn.execute("UPDATE resumes SET status = ?, updated_by = ? WHERE id = ?", (status, by, rid))
+def flow(conn, rid, old, new, when, by):
+    """流程階段變更紀錄（服務用來計算面試與錄取）。"""
     conn.execute(
-        "UPDATE status_history SET changed_at = ? WHERE id = (SELECT MAX(id) FROM status_history WHERE resume_id = ?)",
-        (when, rid),
-    )
-
-
-def archive(conn, rid, reason, when, by):
-    conn.execute(
-        "UPDATE resumes SET archived_at = ?, archive_reason = ?, archived_by = ? WHERE id = ?",
-        (when, reason, by, rid),
-    )
-    conn.execute(
-        "UPDATE status_history SET changed_at = ? WHERE id = (SELECT MAX(id) FROM status_history WHERE resume_id = ?)",
-        (when, rid),
-    )
-
-
-def forward(conn, rid, recipient, result, sent_at, error=None):
-    conn.execute(
-        """INSERT INTO forwards (batch_id, resume_id, sender_id, recipient_id, subject, body,
-              include_attachment, result, error_message, sent_at)
-           VALUES ('b', ?, 2, ?, '主旨', '', 1, ?, ?, ?)""",
-        (rid, recipient, result, error, sent_at),
+        """INSERT INTO status_history (resume_id, event, source, operator_id, old_value, new_value, changed_at)
+           VALUES (?, '流程變更', '手動', ?, ?, ?, ?)""",
+        (rid, by, old, new, when),
     )
 
 
 def make_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _apply_migrations(conn)
     conn.executemany(
         "INSERT INTO users (id, name, email, password_hash, role, department_id, is_active) VALUES (?,?,?,?,?,?,?)",
         [
@@ -70,43 +58,36 @@ def make_db() -> sqlite3.Connection:
         "INSERT INTO jobs (id, title, department_id, recruiter_id, hiring_manager_id) VALUES (?,?,?,?,?)",
         [(1, "後端工程師", 1, 2, 4), (2, "設計師", 2, 3, 5)],
     )
+    # id, job, origin, referred_from, match, stage, closed_at, close_reason, pre_match, pre_stage, parse_failed, received_at
     resumes = [
-        # id, job, received_at, parse_failed, duplicate_of
-        (1, 1, "2026-12-01 10:00:00", 0, None),  # 會走完整流程並封存為已錄取
-        (2, 1, "2026-12-02 10:00:00", 0, None),  # 成功轉寄，尚未面試
-        (3, 1, "2026-12-03 10:00:00", 0, None),  # 只有失敗紀錄，仍待篩選
-        (4, 2, "2026-12-04 10:00:00", 0, 1),  # 重複投遞，不計
-        (5, 2, "2026-12-05 10:00:00", 0, None),  # 非應徵信，封存後不計
-        (6, None, "2026-12-03 11:00:00", 1, None),  # 未分類＋解析失敗
-        (7, 2, "2026-12-06 23:30:00", 0, None),  # 上週最後一封
-        (8, 1, "2026-12-07 09:00:00", 0, None),  # 今天新進
-        (9, 1, "2026-11-20 09:00:00", 0, None),  # 很久以前，仍待篩選
+        (1, 1, "應徵", None, "符合", "錄取", "2026-12-06 15:00:00", "已錄取", "符合", "錄取", 0, "2026-12-01 10:00:00"),
+        (2, 1, "應徵", None, "符合", "待聯繫", None, None, None, None, 0, "2026-12-02 10:00:00"),
+        (3, 1, "應徵", None, "待確認", None, None, None, None, None, 0, "2026-12-03 10:00:00"),
+        (4, 1, "轉介", 1, "待確認", None, None, None, None, None, 0, "2026-12-04 10:00:00"),  # 由履歷 1 轉介新增，不計收件
+        (5, 2, "應徵", None, "待確認", None, "2026-12-05 08:00:00", "非應徵信", "待確認", None, 0, "2026-12-05 10:00:00"),
+        (6, None, "應徵", None, "待確認", None, None, None, None, None, 1, "2026-12-03 11:00:00"),  # 未分類＋解析失敗
+        (7, 2, "應徵", None, "待確認", None, None, None, None, None, 0, "2026-12-06 23:30:00"),  # 上週最後一封
+        (8, 1, "應徵", None, "待確認", None, None, None, None, None, 0, "2026-12-07 09:00:00"),  # 今天新進
+        (9, 1, "應徵", None, "待確認", None, None, None, None, None, 0, "2026-11-20 09:00:00"),  # 很久以前，仍待確認
     ]
-    for rid, job, received, failed, dup in resumes:
+    for row in resumes:
+        rid, job, origin, referred, match, stage, closed_at, reason, pre_m, pre_s, failed, received = row
         conn.execute(
-            """INSERT INTO resumes (id, job_id, received_at, name, email, parse_failed, duplicate_of)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (rid, job, received, f"應徵者{rid}", f"c{rid}@t.test", failed, dup),
+            """INSERT INTO resumes (id, job_id, origin, referred_from_id, match_result, stage, closed_at, close_reason,
+                   pre_close_match_result, pre_close_stage, parse_failed, received_at, name, email)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (rid, job, origin, referred, match, stage, closed_at, reason, pre_m, pre_s, failed, received,
+             f"應徵者{rid}", f"c{rid}@t.test"),
         )
-    # 建立時間對齊收信時間
+    # 建立時間對齊收信時間（觸發器預設為寫入當下）
     conn.execute(
         "UPDATE status_history SET changed_at = (SELECT received_at FROM resumes WHERE id = status_history.resume_id) WHERE event = '建立'"
     )
-
-    # 履歷 1：轉寄成功 → 面試中 → 已錄取 → 封存（已錄取）
-    forward(conn, 1, 4, "成功", "2026-12-02 09:00:00")
-    move(conn, 1, "已轉寄主管", "2026-12-02 09:00:00", 2)
-    move(conn, 1, "面試中", "2026-12-04 10:00:00", 2)
-    move(conn, 1, "已錄取", "2026-12-06 14:00:00", 2)
-    archive(conn, 1, "已錄取", "2026-12-06 15:00:00", 2)
-    # 履歷 2：轉寄成功，尚未面試
-    forward(conn, 2, 4, "成功", "2026-12-03 09:00:00")
-    move(conn, 2, "已轉寄主管", "2026-12-03 09:00:00", 2)
-    # 履歷 3：只有失敗
-    forward(conn, 3, 4, "失敗", "2026-12-03 16:00:00", error="模擬：信箱無法送達")
-    # 履歷 5：非應徵信，系統自動封存
-    archive(conn, 5, "非應徵信", "2026-12-05 08:00:00", 1)
-
+    # 履歷 1：面試 → 錄取（12-04 面試、12-06 錄取）
+    flow(conn, 1, "待聯繫", "已安排面試", "2026-12-04 10:00:00", 2)
+    flow(conn, 1, "已安排面試", "錄取", "2026-12-06 14:00:00", 2)
+    # 履歷 2：待聯繫，尚未面試
+    flow(conn, 2, None, "待聯繫", "2026-12-02 11:00:00", 2)
     conn.commit()
     return conn
 
@@ -118,27 +99,27 @@ class DashboardTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.conn.close()
 
-    # ---- 四張即時卡片 ----
+    # ---- 四張即時卡片（只計未結案；不受週報區間影響）----
     def test_cards_admin(self):
         c = cards(self.conn, 1, TODAY)
-        # 未封存且非重複：2,3,6,7,8,9
-        self.assertEqual(c["pending"], 5)  # 3,6,7,8,9
+        # 未結案：2,3,4,6,7,8,9
         self.assertEqual(c["today_new"], 1)  # 8
+        self.assertEqual(c["matched_contact"], 1)  # 2（符合且待聯繫）
+        self.assertEqual(c["pending_referral"], 0)  # 測試資料沒有轉介
         self.assertEqual(c["parse_failed"], 1)  # 6
-        self.assertEqual(c["waiting_result"], 1)  # 2
 
     def test_cards_recruiter_sees_only_own_jobs(self):
         c = cards(self.conn, 2, TODAY)  # 招募A 負責職缺1
-        self.assertEqual(c["pending"], 3)  # 3,8,9
         self.assertEqual(c["today_new"], 1)  # 8
+        self.assertEqual(c["matched_contact"], 1)  # 2
         self.assertEqual(c["parse_failed"], 0)  # 6 是未分類
-        self.assertEqual(c["waiting_result"], 1)  # 2
 
     def test_cards_do_not_change_with_report_period(self):
-        # 卡片只看「今天」，與週報區間無關
-        self.assertEqual(cards(self.conn, 1, TODAY), cards(self.conn, 1, TODAY))
+        a = cards(self.conn, 1, TODAY)
+        b = cards(self.conn, 1, date(2026, 11, 1))
+        self.assertEqual(a["matched_contact"], b["matched_contact"])
 
-    # ---- 近四週趨勢 ----
+    # ---- 近四週趨勢（應徵且非非應徵信；不含轉介）----
     def test_weekly_trend_admin(self):
         weeks = weekly_trend(self.conn, 1, TODAY)
         self.assertEqual([w["count"] for w in weeks], [1, 0, 5, 1])
@@ -148,7 +129,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_weekly_trend_job_filter_only_for_selected(self):
         weeks = weekly_trend(self.conn, 1, TODAY, job_ids=[2])
-        self.assertEqual([w["count"] for w in weeks], [0, 0, 1, 0])  # 只有履歷7；4、5 不計
+        self.assertEqual([w["count"] for w in weeks], [0, 0, 1, 0])  # 只有履歷7；5 為非應徵信不計
 
     def test_weekly_trend_recruiter_scope(self):
         weeks = weekly_trend(self.conn, 2, TODAY)
@@ -160,16 +141,16 @@ class DashboardTests(unittest.TestCase):
         s = r["summary"]
         self.assertEqual(s["received"], 5)  # 1,2,3,6,7
         self.assertEqual(s["parse_failed"], 1)  # 6
-        self.assertEqual(s["forwarded"], 2)  # 1,2；3 只有失敗
-        self.assertEqual(s["archived"], 1)  # 1；5 非應徵信不計
-        self.assertEqual(r["archive_reasons"], [{"label": "已錄取", "count": 1}])
+        self.assertEqual(s["matched"], 2)  # 1,2
+        self.assertEqual(s["closed"], 1)  # 1；5 是非應徵信，不計
+        self.assertEqual(r["close_reasons"], [{"label": "已錄取", "count": 1}])
 
     def test_report_status_counts_use_current_status(self):
         r = report(self.conn, 1, LAST_WEEK)
         counts = {row["label"]: row["count"] for row in r["status_counts"]}
         self.assertEqual(
             counts,
-            {"待篩選": 3, "已轉寄主管": 1, "面試中": 0, "未錄取": 0, "已錄取": 1},
+            {"待確認": 3, "不符合": 0, "待聯繫": 1, "已聯繫": 0, "已安排面試": 0, "錄取": 1, "未錄取": 0},
         )
 
     def test_previous_period_is_same_length_right_before(self):
@@ -185,13 +166,13 @@ class DashboardTests(unittest.TestCase):
     # ---- 漏斗 ----
     def test_funnel_total_and_rates(self):
         f = funnel(self.conn, 1, LAST_WEEK)["total"]
-        self.assertEqual((f["received"], f["forwarded"], f["interview"], f["hired"]), (5, 2, 1, 1))
-        self.assertAlmostEqual(f["rates"]["forwarded"], 0.4)
+        self.assertEqual((f["received"], f["matched"], f["interview"], f["hired"]), (5, 2, 1, 1))
+        self.assertAlmostEqual(f["rates"]["matched"], 0.4)
         self.assertAlmostEqual(f["rates"]["interview"], 0.5)
         self.assertAlmostEqual(f["rates"]["hired"], 1.0)
 
-    def test_funnel_archived_still_counts(self):
-        # 履歷1 已封存，但仍計入面試與入職
+    def test_funnel_closed_still_counts(self):
+        # 履歷1 已結案，但仍計入面試與錄取
         f = funnel(self.conn, 1, LAST_WEEK)["total"]
         self.assertEqual(f["hired"], 1)
 
@@ -204,8 +185,8 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(rows["未分類"]["received"], 1)
 
     def test_funnel_merged_rate_is_not_average(self):
-        # 合併後：轉寄 2 ÷ 收到 5 = 0.4，不是各職缺比率的平均
-        self.assertAlmostEqual(funnel(self.conn, 1, LAST_WEEK)["total"]["rates"]["forwarded"], 2 / 5)
+        # 合併後：符合 2 ÷ 收到 5 = 0.4，不是各職缺比率的平均
+        self.assertAlmostEqual(funnel(self.conn, 1, LAST_WEEK)["total"]["rates"]["matched"], 2 / 5)
 
     # ---- 錯誤情況 ----
     def test_manager_cannot_view(self):
