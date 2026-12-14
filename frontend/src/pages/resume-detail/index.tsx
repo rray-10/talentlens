@@ -1,6 +1,6 @@
 // P04 履歷詳情：進頁呼叫詳情 API（後端同時檢查權限並標為已讀）；無權 403 → P09，不存在 404 → P10。
 // 網址上的 query string 沿用列表的條件：返回列表、上一份／下一份都用它。
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Space, Typography, message } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -22,6 +22,8 @@ import { MatchResultsCard } from '../../features/resumes/MatchResultsCard';
 import { NotesPanel } from '../../features/resumes/NotesPanel';
 import { ParsedFields } from '../../features/resumes/ParsedFields';
 import { ReferralCard } from '../../features/resumes/ReferralCard';
+import { ResumeEditForm } from '../../features/resumes/ResumeEditForm';
+import { ImportConflictAlert } from '../../features/resumes/ImportConflictAlert';
 import { ResumeSummary } from '../../features/resumes/ResumeSummary';
 import { ForbiddenPage } from '../forbidden';
 import { NotFoundPage } from '../not-found';
@@ -49,6 +51,7 @@ function ResumeDetailContent({ id }: { id: number }) {
   }, [id]);
   const queryClient = useQueryClient();
   const [messageApi, messageHolder] = message.useMessage();
+  const [editing, setEditing] = useState(false);
 
   const detailQuery = useQuery({
     queryKey: ['resumes', 'detail', id],
@@ -135,7 +138,9 @@ function ResumeDetailContent({ id }: { id: number }) {
           message={detail.resume.parse_failed ? '解析失敗' : '待人工補填'}
           description={
             detail.resume.parse_failed
-              ? '信件無法完整解析，未解析的欄位顯示「未解析」，請依原始信件補上。'
+              ? `信件無法完整解析，請依原始信件補上。${
+                  detail.missing_fields.length > 0 ? `必要欄位未解析：${detail.missing_fields.join('、')}` : ''
+                }`
               : `以下欄位未解析，請依履歷內容補上：${detail.missing_fields.join('、')}`
           }
         />
@@ -155,8 +160,33 @@ function ResumeDetailContent({ id }: { id: number }) {
           onError={(text) => void messageApi.error(text)}
         />
       </Card>
-      <Card title="履歷內容" size="small" style={{ marginBottom: 16 }}>
-        <ParsedFields detail={detail} />
+      {detail.import_conflicts.length > 0 ? (
+        <ImportConflictAlert resumeId={id} conflicts={detail.import_conflicts} />
+      ) : null}
+      <Card
+        title="履歷內容"
+        size="small"
+        style={{ marginBottom: 16 }}
+        extra={
+          detail.can_edit_fields && !editing ? (
+            <Button size="small" onClick={() => setEditing(true)}>
+              編輯
+            </Button>
+          ) : null
+        }
+      >
+        {editing ? (
+          <ResumeEditForm
+            detail={detail}
+            onDone={() => {
+              setEditing(false);
+              reload();
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        ) : (
+          <ParsedFields detail={detail} />
+        )}
       </Card>
 
       {/* 下方：左右各半。左：投遞紀錄與來源信件；右：流程、轉介（需要時）、紀錄、備註 */}
