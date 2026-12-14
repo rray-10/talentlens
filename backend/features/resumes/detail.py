@@ -9,6 +9,7 @@ from pathlib import Path
 from backend import db
 
 from .current_user import CurrentUser
+from .history_check import history_check
 from .repo import _to_iso, resume_access
 
 # 流程階段（與 migration 0011 的 CHECK 一致）：三個開放階段可任意往返；錄取、未錄取會結案
@@ -349,6 +350,7 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         "stage_timeline": timeline,
         "allowed_stages": allowed_next_stages(r["stage"], r["match_result"], closed) if editable else [],
         "missing_fields": missing_fields(resume, work, skills),
+        "history_check": history_check(conn, resume_id),
         "referrable": referrable,
         "can_close": editable and not closed,
         "can_restore": editable and closed,

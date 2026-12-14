@@ -30,13 +30,13 @@ def test_init_db_creates_baseline_and_applies_migrations(db_path):
     conn.close()
 
     assert {"departments", "users", "jobs", "job_aliases", "sessions", "access_logs", "email_raw_fields"} <= tables
-    assert _version(db_path) == 17
+    assert _version(db_path) == 18
 
 
 def test_init_db_is_idempotent(db_path):
     init_db(db_path)
     init_db(db_path)
-    assert _version(db_path) == 17
+    assert _version(db_path) == 18
 
 
 def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkeypatch):
@@ -51,7 +51,7 @@ def test_failed_migration_rolls_back_and_keeps_version(db_path, tmp_path, monkey
     with pytest.raises(Exception):
         init_db(db_path)
 
-    assert _version(db_path) == 17
+    assert _version(db_path) == 18
     conn = get_conn(db_path)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
     conn.close()
@@ -81,7 +81,7 @@ def test_migration_0005_keeps_existing_email_and_cascades_raw_fields(db_path, tm
 
     monkeypatch.setattr(db, "MIGRATIONS_DIR", migrations)
     init_db(db_path)
-    assert _version(db_path) == 17
+    assert _version(db_path) == 18
     conn = get_conn(db_path)
     try:
         assert conn.execute("SELECT sender FROM emails WHERE id = ?", (email_id,)).fetchone()[0] == "candidate@example.com"
@@ -208,7 +208,7 @@ def test_pending_resume_is_listed_in_pending_view_and_assignment_is_logged(base)
 def test_old_database_version_is_rejected_with_clear_message(db_path):
     init_db(db_path)
     conn = get_conn(db_path)
-    conn.execute("PRAGMA user_version = 18")  # 比程式知道的最新版本（17）還新
+    conn.execute("PRAGMA user_version = 19")  # 比程式知道的最新版本（18）還新
     conn.commit()
     conn.close()
 

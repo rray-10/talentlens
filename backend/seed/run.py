@@ -100,6 +100,8 @@ def load(path: Path = DB_PATH, resumes: int = 80) -> Dict[str, Any]:
                     job_id = conn.execute("SELECT id FROM jobs WHERE title = ?", (job["title"],)).fetchone()[0]
                     job_context.append({"id": job_id, "manager_id": _user_id(conn, job["manager"])})
                 written = add_resumes(conn, resumes, jobs=job_context, recruiter_id=recruiter_id)
+                from backend.seed.history import add_history_samples
+                history_rows = add_history_samples(conn)
                 # 職缺條件 → 判定引擎 → 依判定結果推進流程（與正式流程相同的規則）
                 from backend.features.jobs.conditions import store_conditions, validate
                 from backend.seed.dataset import CONDITIONS
@@ -116,6 +118,7 @@ def load(path: Path = DB_PATH, resumes: int = 80) -> Dict[str, Any]:
                 counts = advance_flows(conn)
                 conn.commit()
                 report["created"].append(f"履歷：{written} 筆")
+                report["created"].append(f"歷史比對範例：{history_rows} 筆")
                 report["created"].append(f"職缺條件：{len(checked)} 列，判定 {re_evaluated} 筆履歷")
                 report["created"].append(f"流程：推進 {counts['流程推進']} 筆、結案 {counts['結案']} 筆")
     finally:
@@ -144,8 +147,21 @@ def clear(path: Path = DB_PATH, full: bool = False) -> Dict[str, Any]:
                 (SEED_MESSAGE_PATTERN,),
             ).fetchall()
         ]
+        # 轉介成立時產生的新履歷（referred_from_id 指向種子履歷）與轉介紀錄一併移除，否則外鍵會擋住刪除
+        derived_ids: list[int] = []
         for resume_id in resume_ids:
+            derived_ids += [
+                row[0] for row in conn.execute("SELECT id FROM resumes WHERE referred_from_id = ?", (resume_id,)).fetchall()
+            ]
+        all_ids = list(dict.fromkeys(derived_ids + resume_ids))  # 轉介產生的新履歷要先刪（它指向種子履歷）
+        for resume_id in all_ids:
+            conn.execute(
+                "DELETE FROM referrals WHERE source_resume_id = ? OR converted_resume_id = ?", (resume_id, resume_id)
+            )
+        for resume_id in all_ids:
             conn.execute("DELETE FROM resumes WHERE id = ?", (resume_id,))
+        # 歷史比對的種子列（created_by 為 NULL）一併移除
+        conn.execute("DELETE FROM candidate_history WHERE created_by IS NULL")
         conn.commit()
         for relative in attachment_paths:
             if relative.startswith(SEED_ATTACHMENT_PREFIX):
