@@ -54,7 +54,7 @@ def test_import_writes_raw_and_unified_layers(conn: sqlite3.Connection, tmp_path
     assert result.job_id == 1  # 『Java後端工程師』研發部｜台北 → 職缺「Java後端工程師」
 
     resume = conn.execute("SELECT * FROM resumes WHERE id = ?", (result.resume_id,)).fetchone()
-    assert (resume["name"], resume["phone"], resume["status"]) == ("王小明", "0912345678", "待篩選")
+    assert (resume["name"], resume["phone"], resume["match_result"]) == ("王小明", "0912345678", "待確認")
     assert resume["experience_min_years"] == 6
     assert resume["completeness"] == "完整"
     assert conn.execute("SELECT COUNT(*) FROM work_experiences WHERE resume_id = ?", (result.resume_id,)).fetchone()[0] == 3
@@ -83,12 +83,14 @@ def test_same_message_is_imported_once(conn: sqlite3.Connection) -> None:
     assert conn.execute("SELECT COUNT(*) FROM resumes").fetchone()[0] == 1
 
 
-def test_same_person_same_job_is_linked_as_duplicate(conn: sqlite3.Connection) -> None:
+def test_same_person_same_job_is_merged_into_one_resume(conn: sqlite3.Connection) -> None:
     first = store.import_eml(conn, make_eml("<m1@test>"))
     second = store.import_eml(conn, make_eml("<m2@test>", date="Fri, 02 Oct 2026 10:00:00 +0800"))
-    assert second.outcome == "重複投遞"
-    assert second.duplicate_of == first.resume_id
-    # 每次投遞都留紀錄：兩筆履歷、兩封信都在
+    assert second.outcome == "併入"
+    assert second.resume_id == first.resume_id
+    # 同一人同一職缺只有一筆履歷；每次投遞記在投遞紀錄，兩封信都在
+    assert conn.execute("SELECT COUNT(*) FROM resumes").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM resume_deliveries WHERE resume_id = ?", (first.resume_id,)).fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM emails").fetchone()[0] == 2
 
 
@@ -98,11 +100,10 @@ def test_folder_import_orders_by_received_time_not_file_name(conn: sqlite3.Conne
     (folder / "a_later.eml").write_bytes(make_eml("<late@test>", date="Fri, 02 Oct 2026 10:00:00 +0800"))
     (folder / "b_earlier.eml").write_bytes(make_eml("<early@test>", date="Thu, 01 Oct 2026 09:00:00 +0800"))
     store.import_folder(conn, folder)
-    rows = conn.execute(
-        "SELECT r.id, r.duplicate_of, e.message_id FROM resumes r JOIN emails e ON e.resume_id = r.id ORDER BY r.id"
-    ).fetchall()
-    assert rows[0]["message_id"] == "<early@test>" and rows[0]["duplicate_of"] is None
-    assert rows[1]["duplicate_of"] == rows[0]["id"]
+    # 同一人同一職缺併為一筆履歷；收信時間取最早的一封，不依檔名順序
+    resumes = conn.execute("SELECT id, received_at FROM resumes").fetchall()
+    assert len(resumes) == 1
+    assert resumes[0]["received_at"] == "2026-10-01 09:00:00"
 
 
 def test_unknown_title_goes_to_pending(conn: sqlite3.Connection) -> None:

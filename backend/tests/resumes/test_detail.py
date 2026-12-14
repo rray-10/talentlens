@@ -411,7 +411,7 @@ def test_missing_fields_follow_content_not_source() -> None:
 
     full = {"name": "郭欣妤", "phone": "0912", "email": "a@example.com", "school": "某大學", "degree": "學士", "major": "資工"}
     assert missing_fields(full, [{"company": "A"}], ["Go"]) == []
-    assert missing_fields({**full, "phone": None, "major": ""}, [], ["Go"]) == ["電話", "科系", "工作經歷"]
+    assert missing_fields({**full, "phone": None, "major": ""}, [], ["Go"]) == ["手機", "科系", "工作經歷"]
     assert missing_fields(full, [{"company": "A"}], []) == ["技能"]
 
 

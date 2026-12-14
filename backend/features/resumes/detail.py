@@ -9,6 +9,8 @@ from pathlib import Path
 from backend import db
 
 from .current_user import CurrentUser
+from . import edit as edit_module
+from .history_check import history_check
 from .repo import _to_iso, resume_access
 
 # 流程階段（與 migration 0011 的 CHECK 一致）：三個開放階段可任意往返；錄取、未錄取會結案
@@ -35,10 +37,10 @@ BOOL_FIELDS = ("parse_failed", "needs_manual_fill")
 # 待人工補填的必要欄位：缺少者列在提示中（欄位名稱與介面一致）。工作經歷、技能另外以清單判斷
 REQUIRED_TEXT_FIELDS = (
     ("name", "姓名"),
-    ("phone", "電話"),
+    ("phone", "手機"),
     ("email", "Email"),
     ("school", "學校"),
-    ("degree", "學歷"),
+    ("degree", "最高學歷"),
     ("major", "科系"),
 )
 
@@ -349,6 +351,11 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         "stage_timeline": timeline,
         "allowed_stages": allowed_next_stages(r["stage"], r["match_result"], closed) if editable else [],
         "missing_fields": missing_fields(resume, work, skills),
+        # 人工編輯：可編輯的條件（人資、未結案）；人工修改過的欄位與待覆蓋的匯入值
+        "can_edit_fields": editable and not closed,
+        "manual_fields": edit_module.manual_fields(conn, resume_id),
+        "import_conflicts": edit_module.conflicts(conn, resume_id),
+        "history_check": history_check(conn, resume_id),
         "referrable": referrable,
         "can_close": editable and not closed,
         "can_restore": editable and closed,

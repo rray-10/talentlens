@@ -18,6 +18,7 @@ ACTIONS = frozenset(
         # 履歷流程（改版）
         "stage_change", "batch_stage", "batch_close", "match_review", "close",
         "referral_create", "referral_contact", "export_excel",
+        "history_import", "resume_edit",
     }
 )
 
