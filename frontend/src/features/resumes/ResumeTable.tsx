@@ -3,11 +3,16 @@
 // 暫時直接使用 antd Table：共用的 components/DataTable 目前不支援勾選欄。
 // 之後 DataTable 加上 rowSelection 時，可改回 DataTable（排序與分頁的串接邏輯與它相同）。
 import type { ReactNode } from 'react';
-import { Space, Table, Tag, Typography, type TableColumnsType, type TableProps } from 'antd';
+import { Space, Table, Typography, type TableColumnsType, type TableProps } from 'antd';
 import { Link } from 'react-router-dom';
 import { RESUME_SORT_FIELDS, type ResumeListItem, type ResumeSortField } from '../../api/resumes';
 import type { DataTablePagination, SortDirection } from '../../components/DataTable';
-import { StatusTag } from '../../components/StatusTag';
+import { matchTag, stageTag } from './ResumeSummary';
+
+/** 從投遞到今天的天數（台北時間，不足一天以 0 計） */
+function waitingDays(receivedAt: string): number {
+  return Math.max(0, Math.floor((Date.now() - Date.parse(receivedAt)) / 86_400_000));
+}
 import { EMPTY_TEXT, UNPARSED_TEXT, formatDateTime } from '../../lib/format';
 
 export interface ResumeTableProps {
@@ -27,7 +32,6 @@ export interface ResumeTableProps {
   /** P05 額外的欄位（封存時間、原因、操作），接在 8 個資料欄之後 */
   extraColumns?: TableColumnsType<ResumeListItem>;
   /** 狀態欄標題；P05 為「狀態（封存前）」 */
-  statusTitle?: string;
 }
 
 function Unparsed() {
@@ -38,18 +42,10 @@ function orUnparsed(value: string | null): ReactNode {
   return value === null || value === '' ? <Unparsed /> : value;
 }
 
-function educationText(item: ResumeListItem): ReactNode {
-  const text = [item.school, item.major, item.degree].filter((v) => v !== null && v !== '').join(' ');
-  return text === '' ? <Unparsed /> : text;
-}
-
 function NameCell({ item }: { item: ResumeListItem }) {
   return (
     <Space size={4}>
       {orUnparsed(item.name)}
-      {item.duplicate_of !== null ? <Tag color="orange">重複投遞</Tag> : null}
-      {item.parse_failed ? <Tag color="red">解析失敗</Tag> : null}
-      {item.needs_manual_fill ? <Tag color="gold">待人工補填</Tag> : null}
     </Space>
   );
 }
@@ -71,7 +67,6 @@ export function ResumeTable({
   search,
   selection,
   extraColumns = [],
-  statusTitle = '狀態',
 }: ResumeTableProps) {
   // 整列可點：每一格都包成同一個連結，未讀時整列粗體
   const cell =
@@ -95,29 +90,39 @@ export function ResumeTable({
   const columns: TableColumnsType<ResumeListItem> = [
     {
       key: 'received_at',
-      title: '收信時間',
+      title: '投遞日期',
       width: 150,
       ...sortable,
       render: cell((item) => formatDateTime(item.received_at)),
     },
-    { key: 'name', title: '姓名', ...sortable, render: cell((item) => <NameCell item={item} />) },
+    { key: 'name', title: '姓名', width: 160, ...sortable, render: cell((item) => <NameCell item={item} />) },
     { key: 'job', title: '應徵職缺', width: 170, ...sortable, render: cell((item) => item.job_title) },
-    { key: 'source', title: '來源管道', width: 120, ...sortable, render: cell((item) => orUnparsed(item.source)) },
-    { key: 'education', title: '最高學歷', width: 280, ...sortable, render: cell(educationText) },
     {
-      key: 'experience',
-      title: '年資',
-      width: 100,
-      ...sortable,
-      render: cell((item) => orUnparsed(item.experience_range)),
-    },
-    {
-      key: 'status',
-      title: statusTitle,
+      key: 'result',
+      title: '配對結果',
       width: 110,
       ...sortable,
-      render: cell((item) => <StatusTag status={item.status} />),
+      render: cell((item) => matchTag(item.match_result)),
     },
+    {
+      key: 'condition_summary',
+      title: '條件摘要',
+      width: 260,
+      render: cell((item) => (item.condition_summary === '' ? EMPTY_TEXT : item.condition_summary)),
+    },
+    {
+      key: 'stage',
+      title: '流程階段',
+      width: 120,
+      render: cell((item) => (item.stage === null ? EMPTY_TEXT : stageTag(item.stage))),
+    },
+    {
+      key: 'waiting',
+      title: '等待',
+      width: 80,
+      render: cell((item) => `${waitingDays(item.received_at)} 天`),
+    },
+    { key: 'source', title: '來源', width: 110, ...sortable, render: cell((item) => orUnparsed(item.source)) },
     {
       key: 'recruiter',
       title: '負責 HR',

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from backend import db
 from backend.core.access_log import log_access
 
-from . import detail, flow, repo
+from . import detail, flow, matching, repo
 from .flow import FlowError
 
 TAIPEI = timezone(timedelta(hours=8))
@@ -105,7 +105,7 @@ def list_query(
     keyword = q.strip() if q else None
     if source and source not in repo.SOURCES:
         raise _bad_request("INVALID_SOURCE", "來源管道不正確")
-    if match_result and match_result not in repo.MATCH_RESULTS:
+    if match_result and match_result not in repo.MATCH_RESULTS and match_result != "referrable":
         raise _bad_request("INVALID_MATCH_RESULT", "配對結果不正確")
     if stage and stage not in repo.STAGES:
         raise _bad_request("INVALID_STAGE", "流程階段不正確")
@@ -123,13 +123,15 @@ def list_query(
     if exp_min is not None and exp_max is not None and exp_max < exp_min:
         raise _bad_request("INVALID_EXPERIENCE_RANGE", "年資上限不可小於下限")
 
+    # 可轉介：不符合且未結案（只有不符合的履歷可以轉介）
+    referrable = match_result == "referrable"
     filters = repo.ResumeListFilters(
         q=keyword or None,
         job=_parse_job(job),
         source=source or None,
-        match_result=match_result or None,
+        match_result="不符合" if referrable else (match_result or None),
+        closed="open" if referrable else closed,
         stage=stage or None,
-        closed=closed,
         received_from=date_from,
         received_to=date_to,
         since=_default_since(),
@@ -228,7 +230,7 @@ def change_stage(
     request: Request,
     user: Annotated[CurrentUser, Depends(get_current_user)],
 ) -> dict[str, object]:
-    """變更流程階段。往回移動需要備註；錄取、非錄取同時結案。已結案回 409（需先還原）。"""
+    """變更流程階段。往回移動需要備註；錄取、未錄取同時結案。已結案回 409（需先還原）。"""
     _require_editor(user)
     with closing(db.get_conn()) as conn:
         _check_access(conn, user, resume_id)
@@ -283,6 +285,42 @@ def restore(
         log_access(conn, "restore", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
         conn.commit()
     return result
+
+
+class ConditionReviewBody(BaseModel):
+    verdict: str
+    reason: str = Field(max_length=500)
+
+
+_REVIEW_ERRORS = {
+    "NOT_FOUND": (404, "NOT_FOUND", "找不到這個條件的判定"),
+    "RESUME_CLOSED": (409, "RESUME_CLOSED", "這份履歷已結案，請先還原"),
+    "REASON_REQUIRED": (400, "REASON_REQUIRED", "請填寫判定理由"),
+    "INVALID_VERDICT": (400, "INVALID_VERDICT", "審核結果只能是符合或不符合"),
+}
+
+
+@router.post("/{resume_id}/match-results/{condition_id}/review")
+def review_condition(
+    resume_id: int,
+    condition_id: int,
+    body: ConditionReviewBody,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> dict[str, object]:
+    """逐條件人工審核：待確認的條件改為符合或不符合，理由必填。所有必要條件判定完成後才更新整體結果。"""
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        _check_access(conn, user, resume_id)
+        try:
+            result = matching.review_condition(conn, resume_id, condition_id, body.verdict, body.reason, user.id)
+        except ValueError as err:
+            conn.rollback()
+            status, code, message = _REVIEW_ERRORS.get(str(err), (400, "INVALID", "審核失敗"))
+            raise HTTPException(status_code=status, detail={"code": code, "message": message}) from None
+        log_access(conn, "match_review", user_id=user.id, target_type="resume", target_id=resume_id, ip=_client_ip(request))
+        conn.commit()
+    return {"resume_id": resume_id, **result}
 
 
 @router.post("/{resume_id}/match-review")

@@ -17,10 +17,10 @@ interface CardItem {
 export function StatCards({ cards, today }: { cards: DashboardCards; today: string }) {
   const navigate = useNavigate();
   const items: CardItem[] = [
-    { key: 'pending', label: '待篩選', value: cards.pending, query: 'status=待篩選', icon: ListFilter },
+    { key: 'pending', label: '待確認', value: cards.pending, query: 'match_result=待確認', icon: ListFilter },
     { key: 'today', label: '今日新進', value: cards.today_new, query: `received_from=${today}&received_to=${today}`, icon: Inbox },
     { key: 'parse', label: '解析失敗', value: cards.parse_failed, query: 'parse_failed=true', icon: FileWarning, alert: cards.parse_failed > 0 },
-    { key: 'waiting', label: '待主管回覆', value: cards.waiting_result, query: 'status=已轉寄主管', icon: Send },
+    { key: 'waiting', label: '待聯繫', value: cards.waiting_result, query: 'match_result=符合&stage=待聯繫', icon: Send },
   ];
 
   return (

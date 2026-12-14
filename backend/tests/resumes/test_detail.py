@@ -1,4 +1,4 @@
-# P04 履歷詳情 API（US-07、US-09 備註）
+# P04 履歷詳情 API（改版後）：內容、流程、信件、附件、備註、上一份／下一份與權限
 from __future__ import annotations
 
 import sqlite3
@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from backend import db
 from backend.features.resumes.detail import html_to_text
 
-from .conftest import ADMIN, JOB_B, MANAGER_A, MANAGER_B, RECRUITER_A, ResumeFactory, as_user
+from .conftest import ADMIN, JOB_A, JOB_B, RECRUITER_A, RECRUITER_B, ResumeFactory, as_user
 
 
 def get(client: TestClient, resume_id: int, user: int = ADMIN):
@@ -37,136 +37,13 @@ def add_email(conn: sqlite3.Connection, resume_id: int, **fields: object) -> int
 # ---------- 權限 ----------
 
 
-def test_not_found_and_login(client: TestClient, add_resume: ResumeFactory) -> None:
-    rid = add_resume()
-    assert get(client, 999).status_code == 404
-    assert get(client, 999).json()["code"] == "NOT_FOUND"
-    assert client.get(f"/api/resumes/{rid}").status_code == 401
-
-
-def test_recruiter_other_job_is_403(client: TestClient, add_resume: ResumeFactory) -> None:
-    rid = add_resume(job_id=JOB_B)
-    res = get(client, rid, RECRUITER_A)
-    assert (res.status_code, res.json()["code"]) == (403, "FORBIDDEN")
-
-
-def test_manager_only_forwarded_to_self(client: TestClient, add_resume: ResumeFactory, forward) -> None:
-    mine = add_resume()
-    not_mine = add_resume()
-    forward(mine, MANAGER_A)
-    forward(not_mine, MANAGER_B)
-    assert get(client, mine, MANAGER_A).status_code == 200
-    assert get(client, not_mine, MANAGER_A).status_code == 403
-
-
 # ---------- 內容 ----------
-
-
-def test_detail_content_and_marks_read(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
-) -> None:
-    rid = add_resume(
-        name="張志豪",
-        received_at="2026-12-03 08:47:00",
-        applied_at="2026-12-03 08:40:00",
-        platform_title="全職-Java後端工程師",
-        school="國立中央大學",
-        degree="碩士",
-        experience_range="5~10年",
-        completeness="完整",
-        skills=("Java", "Spring Boot"),
-    )
-    conn.executemany(
-        "INSERT INTO work_experiences (resume_id, company, title, start_month, end_month, is_current) VALUES (?,?,?,?,?,?)",
-        [(rid, "舊公司", "工程師", "2019-07", "2021-02", 0), (rid, "○○科技", "資深後端工程師", "2021-03", None, 1)],
-    )
-    conn.execute(
-        "INSERT INTO resume_languages (resume_id, language, listening, reading) VALUES (?, '英文', '中', '精通')", (rid,)
-    )
-    conn.commit()
-
-    body = get(client, rid).json()
-    resume = body["resume"]
-    assert resume["name"] == "張志豪"
-    assert resume["job_title"] == "Java 後端工程師"
-    assert resume["recruiter"] == "林佳慧"
-    assert resume["received_at"] == "2026-12-03T08:47:00+08:00"
-    assert resume["applied_at"] == "2026-12-03T08:40:00+08:00"
-    assert resume["parse_failed"] is False
-    assert resume["english_name"] is None  # 未解析
-    assert body["skills"] == ["Java", "Spring Boot"]
-    assert [w["company"] for w in body["work_experiences"]] == ["○○科技", "舊公司"]  # 在職的排最前
-    assert body["work_experiences"][0]["is_current"] is True
-    assert body["languages"] == [
-        {"language": "英文", "listening": "中", "speaking": None, "reading": "精通", "writing": None}
-    ]
-    assert body["can_edit"] is True
-    assert body["next_statuses"] == ["未錄取"]
-    assert body["notes"] == []
-    assert conn.execute("SELECT is_read FROM resumes WHERE id = ?", (rid,)).fetchone()[0] == 1
 
 
 def test_detail_never_returns_hidden_personal_fields(client: TestClient, add_resume: ResumeFactory) -> None:
     resume = get(client, add_resume()).json()["resume"]
     for hidden in ("gender", "age", "birth_date", "height", "weight", "marital_status", "military_service"):
         assert hidden not in resume
-
-
-def test_unclassified_and_archived(client: TestClient, add_resume: ResumeFactory) -> None:
-    rid = add_resume(job_id=None, archived_at="2026-12-05 10:00:00", archive_reason="不符資格", archived_by=ADMIN)
-    body = get(client, rid).json()
-    assert body["resume"]["job_title"] == "待指派"
-    assert body["resume"]["recruiter"] is None
-    assert body["resume"]["archive_reason"] == "不符資格"
-    assert body["resume"]["archived_at"] == "2026-12-05T10:00:00+08:00"
-    assert body["next_statuses"] == []  # 已封存不能變更狀態
-
-
-def test_manager_view_is_read_only(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, forward
-) -> None:
-    rid = add_resume(status="已轉寄主管")
-    forward(rid, MANAGER_A)
-    forward(rid, MANAGER_B)
-    conn.execute("INSERT INTO notes (resume_id, author_id, content) VALUES (?, ?, '內部備註')", (rid, RECRUITER_A))
-    conn.commit()
-    body = get(client, rid, MANAGER_A).json()
-    assert body["can_edit"] is False
-    assert body["next_statuses"] == []
-    assert body["notes"] is None  # 備註整塊不給用人主管
-    assert [f["recipient"] for f in body["forwards"]] == ["黃建宏"]  # 只看到轉寄給自己的
-
-
-def test_duplicate_link_only_when_accessible(client: TestClient, add_resume: ResumeFactory) -> None:
-    visible_prev = add_resume()
-    hidden_prev = add_resume(job_id=JOB_B)
-    a = add_resume(duplicate_of=visible_prev)
-    b = add_resume(duplicate_of=hidden_prev)
-    assert get(client, a, RECRUITER_A).json()["duplicate_accessible"] is True
-    body = get(client, b, RECRUITER_A).json()
-    assert body["resume"]["duplicate_of"] == hidden_prev
-    assert body["duplicate_accessible"] is False
-
-
-def test_status_history_newest_first_with_operator(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
-) -> None:
-    rid = add_resume()
-    conn.execute(
-        "UPDATE resumes SET status = '已轉寄主管', updated_by = NULL WHERE id = ?", (rid,)
-    )
-    conn.execute(
-        "UPDATE status_history SET changed_at = '2026-12-03 10:02:00' WHERE resume_id = ? AND event = '狀態變更'", (rid,)
-    )
-    conn.execute(
-        "UPDATE status_history SET changed_at = '2026-12-03 08:47:00' WHERE resume_id = ? AND event = '建立'", (rid,)
-    )
-    conn.commit()
-    history = get(client, rid).json()["status_history"]
-    assert [(h["event"], h["operator"], h["old_status"], h["new_status"]) for h in history] == [
-        ("狀態變更", None, "待篩選", "已轉寄主管"),  # None＝系統
-        ("建立", None, None, "待篩選"),
-    ]
 
 
 # ---------- 信件 ----------
@@ -230,35 +107,6 @@ def test_neighbors_follow_default_order_across_pages(client: TestClient, add_res
     assert neighbors(client, newest_first[0]) == (None, newest_first[1])
     assert neighbors(client, newest_first[19]) == (newest_first[18], newest_first[20])  # 第 1 頁最後一筆 → 第 2 頁
     assert neighbors(client, newest_first[-1]) == (newest_first[-2], None)
-
-
-def test_neighbors_respect_filters_and_sort(client: TestClient, add_resume: ResumeFactory) -> None:
-    a = add_resume(status="面試中", experience_min_years=1)
-    add_resume(status="待篩選", experience_min_years=2)
-    c = add_resume(status="面試中", experience_min_years=3)
-    d = add_resume(status="面試中", experience_min_years=5)
-    assert neighbors(client, c, status="面試中", sort="experience", order="asc") == (a, d)
-
-
-def test_neighbors_when_current_no_longer_matches_filter(client: TestClient, add_resume: ResumeFactory) -> None:
-    a = add_resume(received_at="2026-12-03 09:00:00")
-    changed = add_resume(received_at="2026-12-02 09:00:00", status="未錄取")
-    c = add_resume(received_at="2026-12-01 09:00:00")
-    assert neighbors(client, changed, status="待篩選") == (a, c)
-
-
-def test_neighbors_stay_in_scope(client: TestClient, add_resume: ResumeFactory) -> None:
-    a = add_resume(received_at="2026-12-03 09:00:00")
-    add_resume(received_at="2026-12-02 09:00:00", job_id=JOB_B)
-    c = add_resume(received_at="2026-12-01 09:00:00")
-    assert neighbors(client, a, RECRUITER_A) == (None, c)
-
-
-def test_neighbors_archived_and_access(client: TestClient, add_resume: ResumeFactory) -> None:
-    archived = add_resume(archived_at="2026-12-05 10:00:00", archive_reason="其他", archived_by=ADMIN)
-    other = add_resume(job_id=JOB_B)
-    assert neighbors(client, archived) == (None, None)
-    assert client.get(f"/api/resumes/{other}/neighbors", headers=as_user(RECRUITER_A)).status_code == 403
 
 
 # ---------- 附件 ----------
@@ -351,15 +199,6 @@ def test_note_length_rules(client: TestClient, add_resume: ResumeFactory) -> Non
     assert post_note(client, rid, "字" * 500).status_code == 201
 
 
-def test_note_permissions(client: TestClient, add_resume: ResumeFactory, forward) -> None:
-    rid = add_resume()
-    forward(rid, MANAGER_A)
-    other = add_resume(job_id=JOB_B)
-    assert post_note(client, rid, "主管想留言", MANAGER_A).status_code == 403
-    assert post_note(client, other, "別人的", RECRUITER_A).status_code == 403
-    assert post_note(client, 999, "不存在").status_code == 404
-
-
 def test_note_counts_characters_not_bytes(client: TestClient, add_resume: ResumeFactory) -> None:
     # 前端以 code point 計數，與後端 len() 一致：500 個 emoji 可送出、501 個不行
     rid = add_resume()
@@ -367,54 +206,183 @@ def test_note_counts_characters_not_bytes(client: TestClient, add_resume: Resume
     assert post_note(client, rid, "😀" * 501).json()["code"] == "NOTE_TOO_LONG"
 
 
-# ---------- 用人主管：只看轉寄給自己的，全部唯讀 ----------
+# ---------- 權限與基本行為 ----------
 
 
-def test_manager_scope_across_detail_apis(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, forward, data_dir: Path
+def test_not_found_and_login(client: TestClient, add_resume: ResumeFactory) -> None:
+    rid = add_resume()
+    assert get(client, 999).status_code == 404
+    assert client.get(f"/api/resumes/{rid}").status_code == 401
+
+
+def test_recruiter_other_job_is_403(client: TestClient, add_resume: ResumeFactory) -> None:
+    rid = add_resume(job_id=JOB_B)
+    res = get(client, rid, RECRUITER_A)
+    assert (res.status_code, res.json()["code"]) == (403, "FORBIDDEN")
+
+
+def test_detail_content_and_marks_read(
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
 ) -> None:
-    newest = add_resume(status="已轉寄主管", received_at="2026-12-03 09:00:00")
-    middle = add_resume(status="已轉寄主管", received_at="2026-12-02 09:00:00", job_id=JOB_B)
-    oldest = add_resume(status="面試中", received_at="2026-12-01 09:00:00")
-    failed = add_resume(status="待篩選", received_at="2026-12-01 08:00:00")
-    forward(newest, MANAGER_A)
-    forward(middle, MANAGER_B)  # 轉給別的主管
-    forward(oldest, MANAGER_A)
-    forward(failed, MANAGER_A, "失敗")  # 寄送失敗不算
+    rid = add_resume(
+        name="張志豪",
+        received_at="2026-12-03 08:47:00",
+        applied_at="2026-12-03 08:40:00",
+        platform_title="全職-Java後端工程師",
+        school="國立中央大學",
+        degree="碩士",
+        experience_range="5~10年",
+        completeness="完整",
+        match_result="符合",
+        stage="待聯繫",
+        skills=("Java", "Spring Boot"),
+    )
+    conn.executemany(
+        "INSERT INTO work_experiences (resume_id, company, title, start_month, end_month, is_current) VALUES (?,?,?,?,?,?)",
+        [(rid, "舊公司", "工程師", "2019-07", "2021-02", 0), (rid, "○○科技", "資深後端工程師", "2021-03", None, 1)],
+    )
+    conn.execute(
+        "INSERT INTO resume_languages (resume_id, language, listening, reading) VALUES (?, '英文', '中', '精通')", (rid,)
+    )
+    conn.commit()
 
-    # 上一份／下一份只在自己看得到的範圍裡移動，跳過轉給別人的
-    assert neighbors(client, newest, MANAGER_A) == (None, oldest)
-    assert neighbors(client, oldest, MANAGER_A) == (newest, None)
-    for rid in (middle, failed):
-        assert get(client, rid, MANAGER_A).status_code == 403
-        assert client.get(f"/api/resumes/{rid}/neighbors", headers=as_user(MANAGER_A)).status_code == 403
-
-    # 附件：自己的可以預覽，別人的 403
-    (data_dir / "attachments" / "cv.pdf").write_bytes(b"%PDF")
-    mine = add_attachment(conn, add_email(conn, newest), "cv.pdf", "attachments/cv.pdf")
-    theirs = add_attachment(conn, add_email(conn, middle, message_id="m2"), "cv.pdf", "attachments/cv.pdf")
-    assert client.get(f"/api/resumes/{newest}/attachments/{mine}", headers=as_user(MANAGER_A)).status_code == 200
-    assert client.get(f"/api/resumes/{middle}/attachments/{theirs}", headers=as_user(MANAGER_A)).status_code == 403
-
-    # 標記信件已讀不算修改，主管可以；但不能碰別人的
-    assert client.post(f"/api/resumes/{newest}/emails/read", headers=as_user(MANAGER_A)).status_code == 204
-    assert client.post(f"/api/resumes/{middle}/emails/read", headers=as_user(MANAGER_A)).status_code == 403
-
-
-def test_manager_cannot_write_even_own_resume(client: TestClient, add_resume: ResumeFactory, forward) -> None:
-    rid = add_resume(status="已轉寄主管")
-    forward(rid, MANAGER_A)
-    headers = as_user(MANAGER_A)
-    writes = [
-        client.patch(f"/api/resumes/{rid}/status", json={"status": "面試中"}, headers=headers),
-        client.post("/api/resumes/batch-status", json={"ids": [rid], "status": "面試中"}, headers=headers),
-        client.post(f"/api/resumes/{rid}/notes", json={"content": "留言"}, headers=headers),
+    body = get(client, rid).json()
+    resume = body["resume"]
+    assert resume["name"] == "張志豪"
+    assert resume["job_title"] == "Java 後端工程師"
+    assert resume["match_result"] == "符合" and resume["stage"] == "待聯繫"
+    assert resume["received_at"] == "2026-12-03T08:47:00+08:00"
+    assert resume["applied_at"] == "2026-12-03T08:40:00+08:00"
+    assert resume["english_name"] is None  # 未解析
+    assert body["skills"] == ["Java", "Spring Boot"]
+    assert [w["company"] for w in body["work_experiences"]] == ["○○科技", "舊公司"]  # 在職的排最前
+    assert body["languages"] == [
+        {"language": "英文", "listening": "中", "speaking": None, "reading": "精通", "writing": None}
     ]
-    assert [res.status_code for res in writes] == [403, 403, 403]
-    assert get(client, rid).json()["resume"]["status"] == "已轉寄主管"
+    assert body["can_edit"] is True and body["closed"] is False
+    assert body["allowed_stages"] == ["已聯繫", "已安排面試", "錄取", "未錄取"]
+    assert body["notes"] == []
+    assert conn.execute("SELECT is_read FROM resumes WHERE id = ?", (rid,)).fetchone()[0] == 1
 
 
-# ---------- 敏感個資（CLAUDE.md 規則 5） ----------
+def test_detail_stage_timeline_and_history(
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
+) -> None:
+    rid = add_resume(match_result="符合", stage="已聯繫")
+    conn.execute(
+        "INSERT INTO status_history (resume_id, event, source, operator_id, old_value, new_value, changed_at)"
+        " VALUES (?, '流程變更', '手動', ?, NULL, '待聯繫', '2026-12-07 09:20:00')", (rid, ADMIN),
+    )
+    conn.execute(
+        "INSERT INTO status_history (resume_id, event, source, operator_id, old_value, new_value, changed_at)"
+        " VALUES (?, '流程變更', '手動', ?, '待聯繫', '已聯繫', '2026-12-07 15:02:00')", (rid, ADMIN),
+    )
+    conn.commit()
+    body = get(client, rid).json()
+    timeline = {t["stage"]: t for t in body["stage_timeline"]}
+    assert timeline["待聯繫"]["entered_at"] == "2026-12-07T09:20:00+08:00"
+    assert timeline["已聯繫"]["source"] == "手動"
+    assert timeline["已安排面試"]["entered_at"] is None
+    flow = [h["new_value"] for h in body["status_history"] if h["event"] == "流程變更"]
+    assert flow == ["已聯繫", "待聯繫"]  # 新到舊
+
+
+def test_detail_closed_resume(client: TestClient, add_resume: ResumeFactory) -> None:
+    rid = add_resume(
+        received_at="2026-12-03 09:00:00", match_result="符合", stage="未錄取",
+        closed_at="2026-12-06 10:00:00", close_reason="未錄取", closed_by=ADMIN,
+        pre_close_match_result="符合", pre_close_stage="已安排面試",
+    )
+    body = get(client, rid).json()
+    assert body["closed"] is True
+    assert body["allowed_stages"] == []  # 結案中不可改流程
+    assert body["can_restore"] is True and body["can_close"] is False
+
+
+def test_unclassified_resume_detail(client: TestClient, add_resume: ResumeFactory) -> None:
+    rid = add_resume(job_id=None)
+    body = get(client, rid).json()
+    assert body["resume"]["job_title"] == "待指派"
+    assert body["resume"]["match_result"] == "待確認"
+    assert body["allowed_stages"] == []
+
+
+def test_referred_resume_links_back_to_source(
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
+) -> None:
+    source = add_resume(job_id=JOB_A, match_result="不符合")
+    target = add_resume(job_id=JOB_B, origin="轉介", referred_from_id=source, match_result="待確認")
+    body = get(client, target).json()
+    assert body["resume"]["origin"] == "轉介"
+    assert body["referred_from"]["id"] == source and body["referred_from"]["accessible"] is True
+    # 原履歷對招募專員 B 不可見 → 不給連結
+    hidden = add_resume(job_id=JOB_A, match_result="不符合")
+    hidden_target = add_resume(job_id=JOB_B, origin="轉介", referred_from_id=hidden, match_result="待確認")
+    assert get(client, hidden_target, RECRUITER_B).json()["referred_from"]["accessible"] is False
+
+
+def test_referral_contacts_only_for_recruiters(
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
+) -> None:
+    rid = add_resume(match_result="不符合")
+    target_job = JOB_B
+    conn.execute(
+        "INSERT INTO referrals (source_resume_id, target_job_id, status, created_by) VALUES (?, ?, '求職者同意', ?)",
+        (rid, target_job, ADMIN),
+    )
+    referral = conn.execute("SELECT id FROM referrals WHERE source_resume_id = ?", (rid,)).fetchone()[0]
+    conn.execute(
+        "INSERT INTO referral_contacts (referral_id, channel, contacted_at, result, contacted_by)"
+        " VALUES (?, '電話', '2026-12-07 10:00:00', '求職者同意', ?)",
+        (referral, ADMIN),
+    )
+    conn.commit()
+    body = get(client, rid).json()
+    assert body["referrals"][0]["status"] == "求職者同意"
+    assert body["referrals"][0]["contacts"][0]["result"] == "求職者同意"
+
+
+# ---------- 上一份／下一份（改版後的篩選） ----------
+
+
+def test_neighbors_respect_filters_and_sort(client: TestClient, add_resume: ResumeFactory) -> None:
+    a = add_resume(match_result="符合", stage="已安排面試", experience_min_years=1)
+    add_resume(match_result="待確認", experience_min_years=2)
+    c = add_resume(match_result="符合", stage="已安排面試", experience_min_years=3)
+    d = add_resume(match_result="符合", stage="已安排面試", experience_min_years=5)
+    assert neighbors(client, c, received_from="2000-01-01", match_result="符合", sort="experience", order="asc") == (a, d)
+
+
+def test_neighbors_when_current_no_longer_matches_filter(client: TestClient, add_resume: ResumeFactory) -> None:
+    a = add_resume(received_at="2026-12-03 09:00:00", match_result="待確認")
+    changed = add_resume(received_at="2026-12-02 09:00:00", match_result="符合", stage="待聯繫")
+    c = add_resume(received_at="2026-12-01 09:00:00", match_result="待確認")
+    assert neighbors(client, changed, received_from="2000-01-01", match_result="待確認") == (a, c)
+
+
+def test_neighbors_stay_in_scope(client: TestClient, add_resume: ResumeFactory) -> None:
+    a = add_resume(received_at="2026-12-03 09:00:00")
+    add_resume(received_at="2026-12-02 09:00:00", job_id=JOB_B)
+    c = add_resume(received_at="2026-12-01 09:00:00")
+    assert neighbors(client, a, RECRUITER_A, received_from="2000-01-01") == (None, c)
+
+
+def test_neighbors_closed_and_access(client: TestClient, add_resume: ResumeFactory) -> None:
+    closed = add_resume(match_result="不符合", closed_at="2026-12-05 10:00:00", close_reason="其他",
+                        closed_by=ADMIN, pre_close_match_result="不符合")
+    other = add_resume(job_id=JOB_B)
+    # 目前這份即使已結案（不在預設列表中），仍依同一排序定位；前一筆是管理員看得到的另一份
+    assert neighbors(client, closed) == (other, None)
+    assert client.get(f"/api/resumes/{other}/neighbors", headers=as_user(RECRUITER_A)).status_code == 403
+
+
+# ---------- 敏感個資與備註權限 ----------
+
+
+def test_nationality_column_is_removed(conn: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(resumes)")}
+    assert "nationality" not in columns
+
 
 SENSITIVE_KEYS = (
     "nationality", "gender", "sex", "age", "birth_date", "birthday",
@@ -422,16 +390,16 @@ SENSITIVE_KEYS = (
 )
 
 
-@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A, MANAGER_A])
-def test_detail_never_returns_sensitive_fields(
-    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory, forward, user: int
-) -> None:
+@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A])
+def test_detail_never_returns_sensitive_fields(client: TestClient, add_resume: ResumeFactory, user: int) -> None:
     rid = add_resume()
-    conn.execute("UPDATE resumes SET nationality = ? WHERE id = ?", ("中華民國", rid))
-    conn.commit()
-    forward(rid, MANAGER_A)
     res = get(client, rid, user)
     assert res.status_code == 200
-    resume = res.json()["resume"]
-    assert [k for k in SENSITIVE_KEYS if k in resume] == []
-    assert "中華民國" not in res.text
+    assert [k for k in SENSITIVE_KEYS if k in res.json()["resume"]] == []
+
+
+def test_note_permissions(client: TestClient, add_resume: ResumeFactory) -> None:
+    rid = add_resume()
+    other = add_resume(job_id=JOB_B)
+    assert post_note(client, other, "別人的", RECRUITER_A).status_code == 403
+    assert post_note(client, 999, "不存在").status_code == 404

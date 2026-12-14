@@ -72,7 +72,6 @@ export function ArchivedPage() {
         items={data?.items ?? []}
         loading={isPending || isFetching}
         search={search}
-        statusTitle="狀態（封存前）"
         extraColumns={archivedColumns({ canPermanentDelete, onChanged: reload })}
         sortField={values.sort ?? DEFAULT_SORT}
         sortOrder={values.order ?? DEFAULT_ORDER}

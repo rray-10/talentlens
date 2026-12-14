@@ -11,7 +11,6 @@ from backend.core.errors import install_error_handlers
 from backend.db import DB_PATH, get_conn, init_db
 from backend.features.accounts.lookup import router as lookup_router
 from backend.features.jobs.assign import router as assign_router
-from backend.features.org.router import router as org_router
 from backend.features.resumes.router import router as resumes_router
 from backend.features.jobs.router import router as jobs_router
 from backend.features.accounts.router import router as accounts_router
@@ -39,9 +38,11 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     app.include_router(lookup_router, prefix="/api")
     app.include_router(jobs_router, prefix="/api")
     app.include_router(assign_router, prefix="/api")
-    app.include_router(org_router, prefix="/api")
     app.include_router(resumes_router, prefix="/api")  # 阿崴：履歷列表與詳情
     app.include_router(importer_router, prefix="/api")  # Aiden：匯入信件（US-17）
+    from backend.features.jobs.conditions import router as job_conditions_router  # 職缺條件匯入（P07）
+
+    app.include_router(job_conditions_router, prefix="/api")
     if os.environ.get("TL_DEV_PARSE_LOG") == "1":  # 開發用解析紀錄檢視頁；上線前移除（README「開發用：解析紀錄」）
         from backend.features.importer.dev_parse_log import router as dev_parse_log_router
 

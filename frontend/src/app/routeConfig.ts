@@ -1,6 +1,6 @@
 // 路由設定：唯一登記處。每條路由只寫一次（路徑、允許角色、選單），
 // routes.tsx 的守門、menu.ts 的側邊選單、登入頁的 next 權限判斷都從這裡產生。
-import { Archive, FileText, LayoutDashboard, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { FileText, LayoutDashboard, Settings, type LucideIcon } from 'lucide-react';
 import { matchPath } from 'react-router-dom';
 import { ROLES, type Role } from '../auth/roles';
 
@@ -12,7 +12,6 @@ export type RouteKey =
   | 'archived'
   | 'adminAccounts'
   | 'adminJobs'
-  | 'adminTeams'
   | 'forbidden'
   | 'devParseLog' // DEV-PARSE-LOG 開發用（上線前移除）
   | 'notFound';
@@ -48,27 +47,22 @@ export const ROUTE_CONFIG: readonly RouteEntry[] = [
     menu: { label: '履歷', icon: FileText, activePrefix: '/resumes' },
   },
   { key: 'resumeDetail', path: '/resumes/:id', roles: ROLES },
+  // 已封存頁已改為「包含已結案」，線框不畫獨立頁面（路由保留，不在選單中）
   {
     key: 'archived',
     path: '/archived',
     roles: ['admin', 'recruiter'],
-    menu: { label: '已封存履歷', icon: Archive, activePrefix: '/archived' },
   },
   // 權限管理有兩個分頁（帳號、職缺與負責人）；選單預設進「帳號」
   {
     key: 'adminAccounts',
     path: '/admin/accounts',
     roles: ['admin'],
-    menu: { label: '權限管理', icon: ShieldCheck, activePrefix: '/admin' },
+    menu: { label: '設定', icon: Settings, activePrefix: '/admin' },
   },
   {
     key: 'adminJobs',
     path: '/admin/jobs',
-    roles: ['admin'],
-  },
-  {
-    key: 'adminTeams',
-    path: '/admin/teams',
     roles: ['admin'],
   },
   // DEV-PARSE-LOG 開發用（上線前移除）

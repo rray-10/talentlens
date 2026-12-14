@@ -1,9 +1,9 @@
 // P03 履歷列表：條件全部存在網址上，任一條件變更都重新查詢
 import { useEffect, useRef, useState } from 'react';
-import { Button, Typography, message } from 'antd';
+import { Button, Checkbox, Segmented, Typography, message } from 'antd';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { fetchJobOptions, fetchResumeList, type BatchStatusResponse } from '../../api/resumes';
+import { fetchJobOptions, fetchResumeList } from '../../api/resumes';
 import { useCurrentUser } from '../../auth/useCurrentUser';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorPanel } from '../../components/ErrorPanel';
@@ -21,31 +21,16 @@ import {
   hasActiveFilters,
   toListParams,
 } from '../../features/resumes/listQuery';
-import type { ResumeStatus } from '../../lib/constants';
 import { useQueryState } from '../../lib/query-state';
 
 /** 「成功 N 筆」；部分失敗時列出失敗筆數與原因（同樣原因合併計數） */
-function batchResultText(result: BatchStatusResponse, status: ResumeStatus): string {
-  const success = `已將 ${result.succeeded.length} 筆變更為「${status}」`;
-  if (result.failed.length === 0) {
-    return success;
-  }
-  const reasons = new Map<string, number>();
-  for (const item of result.failed) {
-    reasons.set(item.message, (reasons.get(item.message) ?? 0) + 1);
-  }
-  const detail = [...reasons].map(([reason, count]) => `${reason}（${count} 筆）`).join('、');
-  const failure = `失敗 ${result.failed.length} 筆：${detail}`;
-  return result.succeeded.length === 0 ? `變更失敗。${failure}` : `${success}；${failure}`;
-}
-
 export function ResumesPage() {
   const { search } = useLocation();
   const { values, setValue, setValues, clearFilters } = useQueryState(RESUME_LIST_QUERY);
   const params = toListParams(values);
   const tableTopRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
-  const [messageApi, messageHolder] = message.useMessage();
+  const [, messageHolder] = message.useMessage();
   const { user } = useCurrentUser();
   const editable = canEditResumes(user.role);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -141,6 +126,25 @@ export function ResumesPage() {
       <div style={{ marginBottom: 12, maxWidth: 480 }}>
         <ResumeSearchBar value={values.q} onSearch={(q) => setValues({ q })} />
       </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
+      <Segmented<string>
+        value={values.match_result ?? 'all'}
+        onChange={(value) => setValues({ match_result: value === 'all' ? null : (value as never), page: 1 })}
+        options={[
+          { value: 'all', label: '全部' },
+          { value: '符合', label: '符合' },
+          { value: '待確認', label: '待確認' },
+          { value: '不符合', label: '不符合' },
+          { value: 'referrable', label: '可轉介' },
+        ]}
+      />
+      <Checkbox
+        checked={values.include_closed}
+        onChange={(e) => setValues({ include_closed: e.target.checked, page: 1 })}
+      >
+        包含已結案
+      </Checkbox>
+      </div>
       <ResumeFilterBar
         values={values}
         setValues={setValues}
@@ -150,25 +154,7 @@ export function ResumesPage() {
       />
       <div ref={tableTopRef}>
         {editable && selectedItems.length > 0 ? (
-          <BatchActionBar
-            selected={selectedItems}
-            onStatusChanged={(result, status) => {
-              const text = batchResultText(result, status);
-              if (result.failed.length === 0) {
-                void messageApi.success(text);
-              } else if (result.succeeded.length === 0) {
-                void messageApi.error(text, 8);
-              } else {
-                void messageApi.warning(text, 8);
-              }
-              reloadList();
-            }}
-            onStatusError={(text) => void messageApi.error(text)}
-            onArchived={(count) => {
-              void messageApi.success(`已封存 ${count} 筆`);
-              reloadList();
-            }}
-          />
+          <BatchActionBar selected={selectedItems} />
         ) : null}
         {content}
       </div>

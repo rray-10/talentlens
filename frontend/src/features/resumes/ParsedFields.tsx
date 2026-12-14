@@ -114,10 +114,12 @@ function Group({ title, items }: { title: string; items: { label: string; value:
   return (
     <Descriptions
       title={title}
-      size="small"
+      size="middle"
       bordered
-      column={{ xs: 1, sm: 1, md: 2, lg: 3 }}
-      style={{ marginBottom: 16 }}
+      column={{ xs: 1, md: 2 }}
+      labelStyle={{ width: 160, whiteSpace: 'nowrap', fontWeight: 500 }}
+      contentStyle={{ wordBreak: 'break-word' }}
+      style={{ marginBottom: 20 }}
       items={items.map((item) => ({ key: item.label, label: item.label, children: item.value }))}
     />
   );
@@ -217,7 +219,7 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
       />
       <Descriptions
         title="文字"
-        size="small"
+        size="middle"
         bordered
         column={1}
         items={[

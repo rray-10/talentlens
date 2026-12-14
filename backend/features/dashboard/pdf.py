@@ -2,10 +2,10 @@
 
 畫面對應（由上到下）：
 1. 標題與統計資訊（區間、上一期、職缺、匯出人、資料時間）
-2. 四張摘要卡（收到履歷、成功轉寄主管、面試中、已錄取；含上一期與差額）
+2. 四張摘要卡（收到履歷、符合、面試中、已錄取；含上一期與差額）
 3. 漏斗（全部職缺總計；多選職缺時每個職缺各一張）
 4. 各職缺比較（含轉換率說明）
-5. 封存數（依原因）、各狀態人數（截至資料時間，目前狀態）
+5. 結案數（依原因）、各狀態人數（截至資料時間，目前狀態）
 
 字型：backend/assets/fonts/NotoSansTC-Regular-subset.ttf（Noto Sans TC，SIL OFL，見同目錄授權檔）。
 """
@@ -36,7 +36,7 @@ TEXT = colors.HexColor("#0F172A")
 MUTED = colors.HexColor("#475569")
 # 漏斗由淺到深，與畫面 FunnelChart 的 SHADES 相同
 FUNNEL_SHADES = [0.35, 0.55, 0.78, 1.0]
-STAGES = [("收到履歷", "received"), ("成功轉寄主管", "forwarded"), ("面試中", "interview"), ("已錄取", "hired")]
+STAGES = [("收到履歷", "received"), ("符合", "matched"), ("已安排面試", "interview"), ("錄取", "hired")]
 
 _registered = False
 
@@ -174,28 +174,28 @@ def render_report_pdf(report: dict, *, exporter: str, job_label: str, per_job: b
             story.append(Spacer(1, 6))
 
     # 3) 各職缺比較（與畫面表格相同欄位；率的分母見畫面說明）
-    rows = [["職缺", "收到", "成功轉寄", "面試中", "已錄取", "轉寄率", "面試率", "錄用率"]]
+    rows = [["職缺", "收到", "符合", "已安排面試", "錄取", "符合率", "面試率", "錄用率"]]
     for row in by_job:
         rows.append([
-            row["title"], str(row["received"]), str(row["forwarded"]), str(row["interview"]), str(row["hired"]),
-            _rate(row["rates"]["forwarded"]), _rate(row["rates"]["interview"]), _rate(row["rates"]["hired"]),
+            row["title"], str(row["received"]), str(row["matched"]), str(row["interview"]), str(row["hired"]),
+            _rate(row["rates"]["matched"]), _rate(row["rates"]["interview"]), _rate(row["rates"]["hired"]),
         ])
     rows.append([
-        "總計", str(total["received"]), str(total["forwarded"]), str(total["interview"]), str(total["hired"]),
-        _rate(total["rates"]["forwarded"]), _rate(total["rates"]["interview"]), _rate(total["rates"]["hired"]),
+        "總計", str(total["received"]), str(total["matched"]), str(total["interview"]), str(total["hired"]),
+        _rate(total["rates"]["matched"]), _rate(total["rates"]["interview"]), _rate(total["rates"]["hired"]),
     ])
     story += [
         Paragraph("各職缺比較", h2),
-        Paragraph("轉寄率 = 成功轉寄 ÷ 收到履歷；面試率 = 面試中 ÷ 成功轉寄；錄用率 = 已錄取 ÷ 面試中。", body),
+        Paragraph("符合率 = 符合 ÷ 收到履歷；面試率 = 已安排面試 ÷ 符合；錄用率 = 錄取 ÷ 已安排面試。", body),
         Spacer(1, 4),
         table(rows, [46 * mm] + [18 * mm] * 7),
     ]
 
-    # 4) 封存數與各狀態人數
-    reasons = report["archive_reasons"] or [{"label": "（期間內沒有資料）", "count": ""}]
+    # 4) 結案數與各狀態人數
+    reasons = report["close_reasons"] or [{"label": "（期間內沒有資料）", "count": ""}]
     story.append(KeepTogether([
-        Paragraph("封存數（依原因）", h2),
-        table([["封存原因", "筆數"]] + [[r["label"], str(r["count"])] for r in reasons], [90 * mm, 30 * mm]),
+        Paragraph("結案數（依原因）", h2),
+        table([["結案原因", "筆數"]] + [[r["label"], str(r["count"])] for r in reasons], [90 * mm, 30 * mm]),
     ]))
 
     status_rows = [["狀態", "人數"]] + [[r["label"], str(r["count"])] for r in report["status_counts"]]

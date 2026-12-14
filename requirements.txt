@@ -5,3 +5,4 @@ pytest
 httpx
 reportlab==4.1.0
 python-multipart
+openpyxl

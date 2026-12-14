@@ -24,18 +24,14 @@ def _setup(make_user, conn):
     make_user("rec-b@example.com", role="recruiter", name="招募乙")
     mgr = make_user("mgr@example.com", role="manager", name="主管", department="研發部")
     dept = conn.execute("SELECT id FROM departments WHERE name = '研發部'").fetchone()[0]
-    team = conn.execute(
-        "INSERT INTO teams (department_id, name) VALUES (?, '後端組')", (dept,)
-    ).lastrowid
     conn.commit()
-    return {"rec_a": rec_a, "mgr": mgr, "dept": dept, "team": team}
+    return {"rec_a": rec_a, "mgr": mgr, "dept": dept}
 
 
 def _job_body(ids, title="Java 後端工程師", aliases=None):
     return {
         "title": title,
         "department_id": ids["dept"],
-        "team_id": ids["team"],
         "recruiter_id": ids["rec_a"],
         "hiring_manager_id": ids["mgr"],
         "aliases": aliases or [],
@@ -56,12 +52,11 @@ def test_create_job_with_aliases_and_list(client, make_user, conn):
 
     created = admin.post(
         "/api/admin/jobs",
-        json=_job_body(ids, aliases=[{"source": "A 人力銀行", "platform_title": "全職-Java後端工程師｜台北"}]),
+        json=_job_body(ids, aliases=[{"source": "104", "platform_title": "全職-Java後端工程師｜台北"}]),
     )
     assert created.status_code == 201
     job = created.json()["job"]
     assert job["department"] == "研發部"
-    assert job["team"] == "後端組"
     assert job["hiring_manager"] == "主管"
     assert job["aliases"][0]["platform_title"] == "全職-Java後端工程師｜台北"
 
@@ -72,20 +67,15 @@ def test_create_job_with_aliases_and_list(client, make_user, conn):
 def test_job_validation_and_conflicts(client, make_user, conn):
     ids = _setup(make_user, conn)
     admin = _client_for(client.app, "admin@example.com")
-    first = _job_body(ids, aliases=[{"source": "A 人力銀行", "platform_title": "Java 後端工程師"}])
+    first = _job_body(ids, aliases=[{"source": "104", "platform_title": "Java 後端工程師"}])
     assert admin.post("/api/admin/jobs", json=first).status_code == 201
 
     dup = admin.post("/api/admin/jobs", json=_job_body(ids))
     assert dup.status_code == 409
     assert dup.json()["code"] == "TITLE_EXISTS"
 
-    wrong_team = admin.post("/api/admin/jobs", json={**_job_body(ids, title="B"), "team_id": None, "department_id": 999})
+    wrong_team = admin.post("/api/admin/jobs", json={**_job_body(ids, title="B"), "department_id": 999})
     assert wrong_team.json()["code"] == "DEPARTMENT_INVALID"
-
-    # 組別必須屬於所選部門
-    ops = conn.execute("SELECT id FROM departments WHERE name = '營運部'").fetchone()[0]
-    mismatch = admin.post("/api/admin/jobs", json={**_job_body(ids, title="C"), "department_id": ops})
-    assert mismatch.json()["code"] == "TEAM_MISMATCH"
 
     bad_recruiter = admin.post("/api/admin/jobs", json={**_job_body(ids, title="D"), "recruiter_id": ids["mgr"]})
     assert bad_recruiter.json()["code"] == "RECRUITER_INVALID"
@@ -95,7 +85,7 @@ def test_job_validation_and_conflicts(client, make_user, conn):
 
     alias_taken = admin.post(
         "/api/admin/jobs",
-        json=_job_body(ids, title="F", aliases=[{"source": "A 人力銀行", "platform_title": "Java 後端工程師"}]),
+        json=_job_body(ids, title="F", aliases=[{"source": "104", "platform_title": "Java 後端工程師"}]),
     )
     assert alias_taken.status_code == 409
     assert alias_taken.json()["code"] == "ALIAS_CONFLICT"
@@ -147,7 +137,7 @@ def test_alias_change_rematches_pending_resumes(client, make_user, conn):
 
     saved = admin.patch(
         f"/api/admin/jobs/{job['id']}",
-        json={"aliases": [{"source": "A 人力銀行", "platform_title": "全職-Java後端工程師｜台北"}]},
+        json={"aliases": [{"source": "104", "platform_title": "全職-Java後端工程師｜台北"}]},
     )
     assert saved.status_code == 200
     assert saved.json()["job"]["rematched"] == 1
@@ -191,7 +181,7 @@ def test_assign_remember_alias_then_later_matches(client, make_user, conn):
     admin = _client_for(client.app, "admin@example.com")
     job = admin.post("/api/admin/jobs", json=_job_body(ids)).json()["job"]
     conn.execute(
-        "INSERT INTO resumes (job_id, received_at, source, platform_title) VALUES (NULL, '2026-12-07 10:00:00', 'C 打工平台', '程式設計師')"
+        "INSERT INTO resumes (job_id, received_at, source, platform_title) VALUES (NULL, '2026-12-07 10:00:00', '小雞上工', '程式設計師')"
     )
     rid = conn.execute("SELECT MAX(id) FROM resumes").fetchone()[0]
     conn.commit()
@@ -209,8 +199,8 @@ def test_assign_rejects_archived_and_invisible_and_manager(client, make_user, co
     job = admin.post("/api/admin/jobs", json=_job_body(ids)).json()["job"]
     other = admin.post("/api/admin/jobs", json=_job_body(ids, title="另一職缺")).json()["job"]
     conn.execute(
-        "INSERT INTO resumes (job_id, received_at, archived_at, archive_reason, archived_by) "
-        "VALUES (NULL, '2026-12-07 10:00:00', '2026-12-07 11:00:00', '其他', ?)", (ids["rec_a"],)
+        "INSERT INTO resumes (job_id, received_at, match_result, closed_at, close_reason, closed_by, "
+        "pre_close_match_result) VALUES (NULL, '2026-12-07 10:00:00', '不符合', '2026-12-07 11:00:00', '其他', ?, '不符合')", (ids["rec_a"],)
     )
     archived_id = conn.execute("SELECT MAX(id) FROM resumes").fetchone()[0]
     conn.execute(
@@ -220,7 +210,7 @@ def test_assign_rejects_archived_and_invisible_and_manager(client, make_user, co
     conn.commit()
 
     rec_a = _client_for(TestClient(client.app).app, "rec-a@example.com")
-    assert rec_a.post(f"/api/resumes/{archived_id}/assign-job", json={"job_id": job["id"]}).json()["code"] == "RESUME_ARCHIVED"
+    assert rec_a.post(f"/api/resumes/{archived_id}/assign-job", json={"job_id": job["id"]}).json()["code"] == "RESUME_CLOSED"
 
     # 招募甲負責 job，看不到 other（屬於別人的職缺）→ 不能動它
     rec_b_job = admin.post("/api/admin/jobs", json={**_job_body(ids, title="乙的職缺"), "recruiter_id": conn.execute("SELECT id FROM users WHERE email = 'rec-b@example.com'").fetchone()[0]}).json()["job"]
@@ -237,11 +227,11 @@ def test_alias_conflict_on_remember(client, make_user, conn):
     admin = _client_for(client.app, "admin@example.com")
     job_a = admin.post(
         "/api/admin/jobs",
-        json=_job_body(ids, aliases=[{"source": "C 打工平台", "platform_title": "服務員"}]),
+        json=_job_body(ids, aliases=[{"source": "小雞上工", "platform_title": "服務員"}]),
     ).json()["job"]
     job_b = admin.post("/api/admin/jobs", json=_job_body(ids, title="乙")).json()["job"]
     conn.execute(
-        "INSERT INTO resumes (job_id, received_at, source, platform_title) VALUES (NULL, '2026-12-07 10:00:00', 'C 打工平台', '服務員')"
+        "INSERT INTO resumes (job_id, received_at, source, platform_title) VALUES (NULL, '2026-12-07 10:00:00', '小雞上工', '服務員')"
     )
     rid = conn.execute("SELECT MAX(id) FROM resumes").fetchone()[0]
     conn.commit()
@@ -253,3 +243,33 @@ def test_alias_conflict_on_remember(client, make_user, conn):
     # 失敗時不寫入任何變更
     assert conn.execute("SELECT job_id FROM resumes WHERE id = ?", (rid,)).fetchone()[0] is None
     assert job_a["id"] != job_b["id"]
+
+
+def test_reassign_to_job_where_same_person_applied_merges(client, make_user, conn):
+    """改派：同一人在目標職缺已有履歷 → 併入既有履歷，待指派那筆移除（與匯入相同的規則）。"""
+    ids = _setup(make_user, conn)
+    admin = _client_for(client.app, "admin@example.com")
+    job = admin.post("/api/admin/jobs", json=_job_body(ids, title="改派目標")).json()["job"]
+    conn.execute(
+        "INSERT INTO resumes (job_id, received_at, name, email, match_result) "
+        "VALUES (?, '2026-12-01 10:00:00', '甲', 'same@example.com', '待確認')",
+        (job["id"],),
+    )
+    existing = conn.execute("SELECT MAX(id) FROM resumes").fetchone()[0]
+    conn.execute(
+        "INSERT INTO resumes (job_id, received_at, name, email, match_result) "
+        "VALUES (NULL, '2026-12-02 10:00:00', '甲', 'same@example.com', '待確認')"
+    )
+    pending = conn.execute("SELECT MAX(id) FROM resumes").fetchone()[0]
+    conn.execute(
+        "INSERT INTO emails (resume_id, kind, sender, received_at) VALUES (?, '應徵', 'same@example.com', '2026-12-02 10:00:00')",
+        (pending,),
+    )
+    conn.commit()
+
+    rec = _client_for(client.app, "rec-a@example.com")
+    res = rec.post(f"/api/resumes/{pending}/assign-job", json={"job_id": job["id"]})
+    assert res.status_code == 200
+    assert res.json()["resume_id"] == existing and res.json()["merged_from"] == pending
+    assert conn.execute("SELECT COUNT(*) FROM resumes WHERE id = ?", (pending,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM emails WHERE resume_id = ?", (existing,)).fetchone()[0] == 1

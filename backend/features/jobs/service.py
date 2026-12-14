@@ -41,16 +41,6 @@ def _active_department(conn: sqlite3.Connection, department_id: Any) -> int:
     return department_id
 
 
-def _team_for(conn: sqlite3.Connection, team_id: Any, department_id: int) -> Optional[int]:
-    if team_id is None:
-        return None
-    row = conn.execute(
-        "SELECT 1 FROM teams WHERE id = ? AND department_id = ? AND is_active = 1", (team_id, department_id)
-    ).fetchone()
-    if row is None:
-        raise ApiError(400, "TEAM_MISMATCH", "組別不屬於所選部門或已停用")
-    return team_id
-
 
 def _active_user(conn: sqlite3.Connection, user_id: Any, role: str, code: str, message: str) -> int:
     if not isinstance(user_id, int) or isinstance(user_id, bool):
@@ -95,13 +85,15 @@ def _replace_aliases(conn: sqlite3.Connection, job_id: int, aliases: List[Tuple[
 
 def _job_row(conn: sqlite3.Connection, job_id: int) -> sqlite3.Row:
     row = conn.execute(
-        "SELECT j.id, j.title, j.department_id, d.name AS department, j.team_id, t.name AS team, "
+        "SELECT j.id, j.title, j.department_id, d.name AS department, "
         "j.recruiter_id, ur.name AS recruiter, j.hiring_manager_id, um.name AS hiring_manager, "
         "um.department_id AS hiring_manager_department_id, j.is_open, "
-        "(SELECT COUNT(*) FROM job_aliases a WHERE a.job_id = j.id) AS alias_count "
+        "(SELECT COUNT(*) FROM job_aliases a WHERE a.job_id = j.id) AS alias_count, "
+        "j.employment_type, j.headcount, j.opened_at, j.work_location, j.salary_min, j.salary_max, j.salary_unit, "
+        "(SELECT COUNT(*) FROM job_conditions c WHERE c.job_id = j.id AND c.is_active = 1 AND c.type = '必要') AS required_count, "
+        "(SELECT COUNT(*) FROM job_conditions c WHERE c.job_id = j.id AND c.is_active = 1 AND c.type = '加分') AS preferred_count "
         "FROM jobs j "
         "JOIN departments d ON d.id = j.department_id "
-        "LEFT JOIN teams t ON t.id = j.team_id "
         "JOIN users ur ON ur.id = j.recruiter_id "
         "JOIN users um ON um.id = j.hiring_manager_id "
         "WHERE j.id = ?",
@@ -119,14 +111,21 @@ def _public(conn: sqlite3.Connection, job_id: int, with_aliases: bool) -> Dict[s
         "title": row["title"],
         "department_id": row["department_id"],
         "department": row["department"],
-        "team_id": row["team_id"],
-        "team": row["team"],
         "recruiter_id": row["recruiter_id"],
         "recruiter": row["recruiter"],
         "hiring_manager_id": row["hiring_manager_id"],
         "hiring_manager": row["hiring_manager"],
         "is_open": bool(row["is_open"]),
         "alias_count": row["alias_count"],
+        "employment_type": row["employment_type"],
+        "headcount": row["headcount"],
+        "opened_at": row["opened_at"],
+        "work_location": row["work_location"],
+        "salary_min": row["salary_min"],
+        "salary_max": row["salary_max"],
+        "salary_unit": row["salary_unit"],
+        "required_count": row["required_count"],
+        "preferred_count": row["preferred_count"],
     }
     if with_aliases:
         rows = conn.execute(
@@ -150,7 +149,6 @@ def create_job(conn: sqlite3.Connection, actor_id: int, data: Dict[str, Any]) ->
     title = _clean_title(data.get("title"))
     _ensure_title_free(conn, title, None)
     department_id = _active_department(conn, data.get("department_id"))
-    team_id = _team_for(conn, data.get("team_id"), department_id)
     recruiter_id = _active_user(conn, data.get("recruiter_id"), "recruiter", "RECRUITER_INVALID", "請選擇啟用中的招募專員")
     hiring_manager_id = _active_user(
         conn, data.get("hiring_manager_id"), "manager", "MANAGER_INVALID", "請選擇啟用中的用人主管"
@@ -159,8 +157,8 @@ def create_job(conn: sqlite3.Connection, actor_id: int, data: Dict[str, Any]) ->
 
     try:
         cursor = conn.execute(
-            "INSERT INTO jobs (title, department_id, team_id, recruiter_id, hiring_manager_id) VALUES (?, ?, ?, ?, ?)",
-            (title, department_id, team_id, recruiter_id, hiring_manager_id),
+            "INSERT INTO jobs (title, department_id, recruiter_id, hiring_manager_id) VALUES (?, ?, ?, ?)",
+            (title, department_id, recruiter_id, hiring_manager_id),
         )
     except sqlite3.IntegrityError:
         conn.rollback()
@@ -182,8 +180,6 @@ def update_job(conn: sqlite3.Connection, actor_id: int, job_id: int, changes: Di
     department_id = (
         _active_department(conn, changes["department_id"]) if "department_id" in changes else current["department_id"]
     )
-    team_source = changes["team_id"] if "team_id" in changes else current["team_id"]
-    team_id = _team_for(conn, team_source, department_id)
     recruiter_id = (
         _active_user(conn, changes["recruiter_id"], "recruiter", "RECRUITER_INVALID", "請選擇啟用中的招募專員")
         if "recruiter_id" in changes
@@ -201,8 +197,8 @@ def update_job(conn: sqlite3.Connection, actor_id: int, job_id: int, changes: Di
 
     try:
         conn.execute(
-            "UPDATE jobs SET title = ?, department_id = ?, team_id = ?, recruiter_id = ?, hiring_manager_id = ? WHERE id = ?",
-            (title, department_id, team_id, recruiter_id, hiring_manager_id, job_id),
+            "UPDATE jobs SET title = ?, department_id = ?, recruiter_id = ?, hiring_manager_id = ? WHERE id = ?",
+            (title, department_id, recruiter_id, hiring_manager_id, job_id),
         )
     except sqlite3.IntegrityError as error:
         conn.rollback()
@@ -237,7 +233,7 @@ def rematch_pending(conn: sqlite3.Connection, actor_id: Optional[int], commit: b
     matched = 0
     pending = conn.execute(
         "SELECT id, platform_title FROM resumes "
-        "WHERE job_id IS NULL AND archived_at IS NULL AND platform_title IS NOT NULL"
+        "WHERE job_id IS NULL AND closed_at IS NULL AND platform_title IS NOT NULL"
     ).fetchall()
     for resume in pending:
         candidates = mapping.get(normalize_title(resume["platform_title"]), set())
@@ -261,10 +257,9 @@ def rematch_pending(conn: sqlite3.Connection, actor_id: Optional[int], commit: b
 def list_job_options(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
     """職缺選項（指派彈窗用）：招募專員與系統管理員可讀；不含別名與內部欄位。"""
     rows = conn.execute(
-        "SELECT j.id, j.title, j.department_id, d.name AS department, j.team_id, t.name AS team, "
+        "SELECT j.id, j.title, j.department_id, d.name AS department, "
         "j.recruiter_id, ur.name AS recruiter, j.hiring_manager_id, um.name AS hiring_manager, j.is_open "
         "FROM jobs j JOIN departments d ON d.id = j.department_id "
-        "LEFT JOIN teams t ON t.id = j.team_id "
         "JOIN users ur ON ur.id = j.recruiter_id JOIN users um ON um.id = j.hiring_manager_id "
         "ORDER BY j.is_open DESC, j.title"
     ).fetchall()
@@ -274,8 +269,6 @@ def list_job_options(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
             "title": r["title"],
             "department_id": r["department_id"],
             "department": r["department"],
-            "team_id": r["team_id"],
-            "team": r["team"],
             "recruiter_id": r["recruiter_id"],
             "recruiter": r["recruiter"],
             "hiring_manager_id": r["hiring_manager_id"],
@@ -284,3 +277,23 @@ def list_job_options(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         }
         for r in rows
     ]
+
+
+def job_conditions(conn: sqlite3.Connection, job_id: int) -> Dict[str, Any]:
+    """職缺條件明細（唯讀，P07）：目前有效的條件，依必要、加分分開，附 Excel 原文與列號。"""
+    _job_row(conn, job_id)  # 找不到職缺回 404
+    rows = conn.execute(
+        "SELECT c.type, c.kind, c.value, c.raw_text, c.source_row, b.file_name FROM job_conditions c"
+        " JOIN job_condition_batches b ON b.id = c.import_batch_id"
+        " WHERE c.job_id = ? AND c.is_active = 1 ORDER BY c.type = '必要' DESC, c.source_row",
+        (job_id,),
+    ).fetchall()
+    items = [
+        {"type": r["type"], "kind": r["kind"], "value": r["value"], "raw_text": r["raw_text"],
+         "source_row": r["source_row"], "file_name": r["file_name"]}
+        for r in rows
+    ]
+    return {
+        "required": [i for i in items if i["type"] == "必要"],
+        "preferred": [i for i in items if i["type"] == "加分"],
+    }

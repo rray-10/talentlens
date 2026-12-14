@@ -12,7 +12,7 @@
 --   已轉寄主管  → 配對結果 符合，流程 待聯繫
 --   面試中      → 配對結果 符合，流程 已安排面試
 --   已錄取      → 配對結果 符合，流程 錄取
---   未錄取      → 配對結果 符合，流程 非錄取
+--   未錄取      → 配對結果 符合，流程 未錄取
 --   已封存      → 結案（結案時間沿用 archived_at），結案前保存上述兩欄；原因對應見下方 CASE
 --
 -- 注意：與 0010 相同，先移除依賴 resumes 的視圖與觸發器，改名後再重新建立。
@@ -41,14 +41,14 @@ CREATE TABLE resumes_new (
     -- 配對結果與流程階段（分開的兩欄，見 ARCHITECTURE.md 第 9 節）
     match_result       TEXT NOT NULL DEFAULT '待確認'
                        CHECK (match_result IN ('符合','待確認','不符合')),
-    stage              TEXT CHECK (stage IN ('待聯繫','已聯繫','已安排面試','錄取','非錄取')),
+    stage              TEXT CHECK (stage IN ('待聯繫','已聯繫','已安排面試','錄取','未錄取')),
     -- 結案（獨立旗標，不是狀態）
     closed_at          TEXT,
     close_reason       TEXT CHECK (close_reason IN (
-                           '已錄取','非錄取','未回覆','求職者婉拒','不符資格','非應徵信','已轉介','其他')),
+                           '已錄取','未錄取','未回覆','求職者婉拒','不符資格','非應徵信','已轉介','其他')),
     closed_by          INTEGER REFERENCES users(id),
     pre_close_match_result TEXT CHECK (pre_close_match_result IN ('符合','待確認','不符合')),
-    pre_close_stage    TEXT CHECK (pre_close_stage IN ('待聯繫','已聯繫','已安排面試','錄取','非錄取')),
+    pre_close_stage    TEXT CHECK (pre_close_stage IN ('待聯繫','已聯繫','已安排面試','錄取','未錄取')),
     -- 解析結果與標籤
     completeness       TEXT CHECK (completeness IN ('完整','部分')),
     parse_failed       INTEGER NOT NULL DEFAULT 0 CHECK (parse_failed IN (0,1)),
@@ -90,7 +90,7 @@ CREATE TABLE resumes_new (
     -- 規則
     CHECK (stage IS NULL OR match_result = '符合'),           -- 不符合或待確認的履歷不進入流程
     CHECK ((closed_at IS NULL) = (close_reason IS NULL)),
-    CHECK (stage NOT IN ('錄取','非錄取') OR closed_at IS NOT NULL),   -- 錄取、非錄取一律結案
+    CHECK (stage NOT IN ('錄取','未錄取') OR closed_at IS NOT NULL),   -- 錄取、未錄取一律結案
     CHECK ((closed_at IS NULL) = (pre_close_match_result IS NULL)),
     CHECK ((origin = '轉介') = (referred_from_id IS NOT NULL)),
     CHECK ((imported_by IS NULL) = (imported_at IS NULL)),
@@ -108,7 +108,7 @@ WITH m0 AS (
                 WHEN '已轉寄主管' THEN '待聯繫'
                 WHEN '面試中'     THEN '已安排面試'
                 WHEN '已錄取'     THEN '錄取'
-                WHEN '未錄取'     THEN '非錄取'
+                WHEN '未錄取'     THEN '未錄取'
            END AS st
     FROM resumes r
 ), m AS (
@@ -125,7 +125,7 @@ WITH m0 AS (
                          ELSE '其他'     -- 「重複投遞」已不是結案原因
                     END
                 WHEN status = '已錄取' THEN '已錄取'
-                WHEN status = '未錄取' THEN '非錄取'
+                WHEN status = '未錄取' THEN '未錄取'
            END AS cr
     FROM m0
 )
@@ -150,9 +150,9 @@ SELECT
     cr,
     archived_by,                                   -- 非封存者為 NULL（系統結案）
     CASE WHEN cat IS NULL THEN NULL ELSE mr END,
-    -- 結案前的流程：錄取／非錄取是結案後的結果，還原時回到其前一個開放階段（近似為已安排面試）
+    -- 結案前的流程：錄取／未錄取是結案後的結果，還原時回到其前一個開放階段（近似為已安排面試）
     CASE WHEN cat IS NULL THEN NULL
-         WHEN st IN ('錄取','非錄取') THEN '已安排面試'
+         WHEN st IN ('錄取','未錄取') THEN '已安排面試'
          ELSE st END,
     completeness, parse_failed, needs_manual_fill, is_read, received_at, imported_by, imported_at,
     CASE WHEN source IS NULL THEN NULL
@@ -226,14 +226,14 @@ WHEN OLD.closed_at IS NOT NULL AND NEW.closed_at IS NOT NULL
 BEGIN SELECT RAISE(ABORT, '已結案的履歷不可改流程，請先還原'); END;
 
 -- 流程：待聯繫、已聯繫、已安排面試之間可任意往返（往回的備註由服務層檢查）；
--- 錄取、非錄取是結果，會同時結案（見 CHECK）。已結案時不可改流程，要先還原（還原時 closed_at 同時改為 NULL，因此放行）。
+-- 錄取、未錄取是結果，會同時結案（見 CHECK）。已結案時不可改流程，要先還原（還原時 closed_at 同時改為 NULL，因此放行）。
 CREATE TRIGGER resume_stage_guard BEFORE UPDATE OF stage ON resumes
 WHEN OLD.stage IS NOT NEW.stage
  AND NOT (OLD.closed_at IS NOT NULL AND NEW.closed_at IS NULL)
  AND NOT (
        (OLD.stage IS NULL AND NEW.stage = '待聯繫')
     OR (OLD.stage IN ('待聯繫','已聯繫','已安排面試')
-        AND NEW.stage IN ('待聯繫','已聯繫','已安排面試','錄取','非錄取')))
+        AND NEW.stage IN ('待聯繫','已聯繫','已安排面試','錄取','未錄取')))
 BEGIN SELECT RAISE(ABORT, '不合法的流程變更'); END;
 
 -- ------------------------------------------------------------

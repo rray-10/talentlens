@@ -1,6 +1,6 @@
 // P04 備註：列表（新到舊，不可編輯、刪除）與新增（最多 500 字）。用人主管整塊不渲染（由頁面控制）。
 import { useState } from 'react';
-import { Button, Input, List, Typography } from 'antd';
+import { Button, Input, Table, Typography } from 'antd';
 import { useMutation } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import { addResumeNote, type ResumeNote } from '../../api/resumes';
@@ -42,26 +42,23 @@ export function NotesPanel({ resumeId, notes, onAdded }: NotesPanelProps) {
 
   return (
     <div>
-      <List
+      <Table<ResumeNote>
         size="small"
+        pagination={false}
+        rowKey="id"
         dataSource={notes}
         locale={{ emptyText: '尚無備註' }}
-        renderItem={(note) => (
-          <List.Item>
-            <div style={{ width: '100%' }}>
-              <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{note.content}</div>
-              <Typography.Text type="secondary">
-                {note.author}　{formatDateTime(note.created_at)}
-              </Typography.Text>
-            </div>
-          </List.Item>
-        )}
+        columns={[
+          { title: '內容', dataIndex: 'content', render: (v: string) => <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{v}</span> },
+          { title: '撰寫人', dataIndex: 'author', width: 110 },
+          { title: '時間', dataIndex: 'created_at', width: 160, render: (v: string) => formatDateTime(v) },
+        ]}
       />
       <div style={{ marginTop: 12 }}>
         <Input.TextArea
           value={text}
           autoSize={{ minRows: 3, maxRows: 8 }}
-          placeholder="新增備註（最多 500 字）"
+          placeholder="新增備註（最多 500 字；用人主管隱藏）"
           aria-label="新增備註"
           status={length > NOTE_MAX_LENGTH ? 'error' : undefined}
           onChange={(event) => {
@@ -72,21 +69,18 @@ export function NotesPanel({ resumeId, notes, onAdded }: NotesPanelProps) {
             }
           }}
         />
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 8 }}>
+          <Button
+            disabled={invalid}
+            loading={mutation.isPending}
+            onClick={() => mutation.mutate(text.trim())}
+          >
+            新增備註
+          </Button>
+          <Typography.Text type={length > NOTE_MAX_LENGTH ? 'danger' : 'secondary'}>
+            {length}／{NOTE_MAX_LENGTH}
+          </Typography.Text>
           <Typography.Text type="danger">{errorText}</Typography.Text>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <Typography.Text type={length > NOTE_MAX_LENGTH ? 'danger' : 'secondary'}>
-              {length}／{NOTE_MAX_LENGTH}
-            </Typography.Text>
-            <Button
-              type="primary"
-              disabled={invalid}
-              loading={mutation.isPending}
-              onClick={() => mutation.mutate(text.trim())}
-            >
-              新增備註
-            </Button>
-          </div>
         </div>
       </div>
     </div>

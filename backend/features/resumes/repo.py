@@ -17,12 +17,12 @@ from .current_user import CurrentUser, scope_condition
 PAGE_SIZE = 20
 
 MATCH_RESULTS = ("待確認", "符合", "不符合")
-STAGES = ("待聯繫", "已聯繫", "已安排面試", "錄取", "非錄取")
+STAGES = ("待聯繫", "已聯繫", "已安排面試", "錄取", "未錄取")
 SOURCES = ("104", "111", "小雞上工", "內推", "自行投遞", "其他（待確認）")
 CLOSED_MODES = ("open", "all", "only")  # open：只列未結案（預設）；all：包含已結案；only：只列已結案
 
 # 排序欄位（網址 sort 參數）→ SQL 運算式
-# 「結果」依流程順序排：待確認、不符合、待聯繫、已聯繫、已安排面試、錄取、非錄取，不依字面
+# 「結果」依流程順序排：待確認、不符合、待聯繫、已聯繫、已安排面試、錄取、未錄取，不依字面
 SORT_COLUMNS: dict[str, str] = {
     "received_at": "v.received_at",
     "name": "v.name",
@@ -174,6 +174,32 @@ def list_job_options(conn: sqlite3.Connection, user: CurrentUser) -> list[dict[s
     return [{"id": r["id"], "title": r["title"]} for r in rows]
 
 
+def condition_summaries(conn: sqlite3.Connection, resume_ids: list[int]) -> dict[int, str]:
+    """列表的「條件摘要」：不符合者列出缺的必要條件；待確認者列出待判定的條件；全部通過為「必要條件皆通過」。"""
+    if not resume_ids:
+        return {}
+    marks = ",".join("?" for _ in resume_ids)
+    rows = conn.execute(
+        f"SELECT m.resume_id, c.type, c.raw_text, m.verdict FROM resume_match_results m"
+        f" JOIN job_conditions c ON c.id = m.condition_id WHERE m.resume_id IN ({marks}) AND c.type = '必要'"
+        " ORDER BY c.id",
+        resume_ids,
+    ).fetchall()
+    grouped: dict[int, dict[str, list[str]]] = {}
+    for r in rows:
+        bucket = grouped.setdefault(r["resume_id"], {"不符合": [], "待確認": [], "符合": []})
+        bucket[r["verdict"]].append(r["raw_text"])
+    out: dict[int, str] = {}
+    for rid, bucket in grouped.items():
+        if bucket["不符合"]:
+            out[rid] = "缺：" + "、".join(bucket["不符合"])
+        elif bucket["待確認"]:
+            out[rid] = "待判定：" + "、".join(bucket["待確認"])
+        else:
+            out[rid] = "必要條件皆通過"
+    return out
+
+
 def list_resumes(
     conn: sqlite3.Connection,
     user: CurrentUser,
@@ -208,9 +234,11 @@ def list_resumes(
         [*params, page_size, (page - 1) * page_size],
     ).fetchall()
 
+    summaries = condition_summaries(conn, [r["id"] for r in rows])
     items = [
         {
             "id": r["id"],
+            "condition_summary": summaries.get(r["id"], ""),
             "received_at": _to_iso(r["received_at"]),
             "name": r["name"],
             "job_id": r["job_id"],

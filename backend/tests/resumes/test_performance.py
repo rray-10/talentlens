@@ -13,21 +13,22 @@ from backend import db
 from backend.features.resumes import dev_seed
 from backend.app import create_app
 
-from .conftest import ADMIN, MANAGER_A, RECRUITER_A, as_user
+from .conftest import ADMIN, RECRUITER_A, as_user
 
 LIMIT_SECONDS = 2.0
 
 LIST_URLS = [
     "/api/resumes",
+    "/api/resumes?closed=all&received_from=2000-01-01",
     "/api/resumes?page=9999",
     "/api/resumes?q=王",
     "/api/resumes?q=java",
     "/api/resumes?q=zzzzzz",
-    "/api/resumes?job=1&status=待篩選&source=A 人力銀行&received_from=2026-11-01&received_to=2026-12-07"
+    "/api/resumes?job=1&match_result=符合&stage=已聯繫&source=104&received_from=2026-11-01&received_to=2026-12-07"
     "&exp_min=1&exp_max=10",
-    "/api/resumes?q=大學&status=未錄取&sort=name&order=asc&page=2",
+    "/api/resumes?q=大學&match_result=待確認&sort=name&order=asc&page=2",
     "/api/resumes?parse_failed=true",
-    *[f"/api/resumes?sort={s}&order=asc&page=3" for s in ("education", "experience", "status", "recruiter")],
+    *[f"/api/resumes?sort={s}&order=asc&page=3" for s in ("education", "experience", "result", "recruiter")],
     "/api/resumes/job-options",
 ]
 
@@ -52,19 +53,21 @@ def timed_get(client: TestClient, url: str, user: int) -> float:
     return elapsed
 
 
-@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A, MANAGER_A], ids=["admin", "recruiter", "manager"])
+@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A], ids=["admin", "recruiter"])
 def test_list_and_search_within_limit(seeded: TestClient, user: int) -> None:
     slow = {url: t for url in LIST_URLS if (t := timed_get(seeded, url, user)) > LIMIT_SECONDS}
     assert slow == {}
 
 
-@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A, MANAGER_A], ids=["admin", "recruiter", "manager"])
+@pytest.mark.parametrize("user", [ADMIN, RECRUITER_A], ids=["admin", "recruiter"])
 def test_detail_and_neighbors_within_limit(seeded: TestClient, user: int) -> None:
     # 取這個角色列表中間的一筆，帶篩選與排序算上一份／下一份
-    middle = seeded.get("/api/resumes?page=5", headers=as_user(user)).json()["items"][0]["id"]
+    listing = seeded.get("/api/resumes?page=2&received_from=2000-01-01", headers=as_user(user)).json()["items"]
+    assert listing, "測試資料應該足夠讓第 2 頁有資料"
+    middle = listing[0]["id"]
     for url in (
         f"/api/resumes/{middle}",
         f"/api/resumes/{middle}/neighbors",
-        f"/api/resumes/{middle}/neighbors?q=大學&sort=status&order=asc",
+        f"/api/resumes/{middle}/neighbors?q=大學&sort=result&order=asc&received_from=2000-01-01",
     ):
         assert timed_get(seeded, url, user) < LIMIT_SECONDS, url

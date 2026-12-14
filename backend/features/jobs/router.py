@@ -19,7 +19,6 @@ class AliasIn(BaseModel):
 class JobCreate(BaseModel):
     title: str = Field(max_length=200)
     department_id: Optional[int] = None
-    team_id: Optional[int] = None
     recruiter_id: Optional[int] = None
     hiring_manager_id: Optional[int] = None
     aliases: List[AliasIn] = []
@@ -29,7 +28,6 @@ class JobUpdate(BaseModel):
     # 只更新請求中有帶的欄位（exclude_unset）；aliases 帶入時整批取代
     title: Optional[str] = Field(default=None, max_length=200)
     department_id: Optional[int] = None
-    team_id: Optional[int] = None
     recruiter_id: Optional[int] = None
     hiring_manager_id: Optional[int] = None
     aliases: Optional[List[AliasIn]] = None
@@ -41,6 +39,15 @@ def list_jobs(
     conn: sqlite3.Connection = Depends(get_db),
 ):
     return {"items": service.list_jobs(conn)}
+
+
+@router.get("/{job_id}/conditions")
+def get_job_conditions(
+    job_id: int,
+    _user: CurrentUser = Depends(require_role("admin")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    return service.job_conditions(conn, job_id)
 
 
 @router.get("/{job_id}")

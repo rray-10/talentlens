@@ -49,8 +49,8 @@ def _classify(result: ImportResult) -> tuple[str, str]:
     outcome = result.outcome
     if outcome == "新增":
         return NEW, f"新增履歷 #{result.resume_id}"
-    if outcome == "重複投遞":
-        return NEW, f"新增履歷 #{result.resume_id}，與 #{result.duplicate_of} 為同一人投遞同一職缺（重複投遞）"
+    if outcome == "併入":
+        return DUPLICATE, f"同一人投遞同一職缺，已併入履歷 #{result.resume_id}，新增一次投遞"
     if outcome == "已處理過":
         if result.resume_id is not None:
             if result.note == "追問":

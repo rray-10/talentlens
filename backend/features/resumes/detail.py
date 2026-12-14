@@ -11,9 +11,9 @@ from backend import db
 from .current_user import CurrentUser
 from .repo import _to_iso, resume_access
 
-# 流程階段（與 migration 0011 的 CHECK 一致）：三個開放階段可任意往返；錄取、非錄取會結案
+# 流程階段（與 migration 0011 的 CHECK 一致）：三個開放階段可任意往返；錄取、未錄取會結案
 OPEN_STAGES = ("待聯繫", "已聯繫", "已安排面試")
-TERMINAL_STAGES = ("錄取", "非錄取")
+TERMINAL_STAGES = ("錄取", "未錄取")
 
 NOTE_MAX_LENGTH = 500
 
@@ -38,7 +38,7 @@ def allowed_next_stages(stage: str | None, match_result: str, closed: bool) -> l
 
     - 不符合或待確認：不進入流程，回傳空。
     - 尚未進入流程（符合但無階段）：只能進入「待聯繫」。
-    - 三個開放階段之間可以往返（往回需要備註，由服務層檢查）；錄取、非錄取會同時結案。
+    - 三個開放階段之間可以往返（往回需要備註，由服務層檢查）；錄取、未錄取會同時結案。
     """
     if closed or match_result != "符合":
         return []
@@ -127,6 +127,7 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
     # 條件判定（含引用的履歷段落）；尚未判定的條件不會有列
     match_results = [
         {
+            "condition_id": m["condition_id"],
             "type": m["type"],
             "kind": m["kind"],
             "condition": m["raw_text"],
@@ -137,7 +138,7 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
             "reviewed_at": _to_iso(m["reviewed_at"]),
         }
         for m in conn.execute(
-            "SELECT c.type, c.kind, c.raw_text, m.verdict, m.reason, m.evidence, m.is_manual, m.reviewed_at"
+            "SELECT m.condition_id, c.type, c.kind, c.raw_text, m.verdict, m.reason, m.evidence, m.is_manual, m.reviewed_at"
             " FROM resume_match_results m JOIN job_conditions c ON c.id = m.condition_id"
             " WHERE m.resume_id = ? ORDER BY c.type = '必要' DESC, c.id",
             (resume_id,),
@@ -195,7 +196,7 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
     attachments = [
         dict(a)
         for a in conn.execute(
-            "SELECT a.id, a.file_name, a.mime_type, a.file_size FROM attachments a"
+            "SELECT a.id, a.email_id, a.file_name, a.mime_type, a.file_size FROM attachments a"
             " JOIN emails e ON e.id = a.email_id WHERE e.resume_id = ? ORDER BY e.received_at, a.id",
             (resume_id,),
         )
@@ -218,6 +219,20 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
             (resume_id,),
         )
     ]
+
+    # 流程時間軸：每個階段最近一次進入的時間與來源（沒有進入過的為 None）
+    timeline = []
+    for stage in ("待聯繫", "已聯繫", "已安排面試", "錄取", "未錄取"):
+        entered = conn.execute(
+            "SELECT h.changed_at, h.source FROM status_history h WHERE h.resume_id = ?"
+            " AND h.event = '流程變更' AND h.new_value = ? ORDER BY h.changed_at DESC, h.id DESC LIMIT 1",
+            (resume_id, stage),
+        ).fetchone()
+        timeline.append({
+            "stage": stage,
+            "entered_at": _to_iso(entered["changed_at"]) if entered else None,
+            "source": entered["source"] if entered else None,
+        })
 
     # 轉介：這份履歷作為來源的轉介（聯繫紀錄僅人資可見）
     referrals = []
@@ -273,6 +288,7 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         "notes": notes,
         "can_edit": editable,
         "closed": closed,
+        "stage_timeline": timeline,
         "allowed_stages": allowed_next_stages(r["stage"], r["match_result"], closed) if editable else [],
         "can_close": editable and not closed,
         "can_restore": editable and closed,
