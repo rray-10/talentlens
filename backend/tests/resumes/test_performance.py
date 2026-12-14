@@ -24,11 +24,11 @@ LIST_URLS = [
     "/api/resumes?q=王",
     "/api/resumes?q=java",
     "/api/resumes?q=zzzzzz",
-    "/api/resumes?job=1&match_result=符合&stage=已聯繫&source=104&received_from=2026-11-01&received_to=2026-12-07"
+    "/api/resumes?job=1&match_result=符合&status=已聯繫&source=104&received_from=2026-11-01&received_to=2026-12-07"
     "&exp_min=1&exp_max=10",
     "/api/resumes?q=大學&match_result=待確認&sort=name&order=asc&page=2",
     "/api/resumes?parse_failed=true",
-    *[f"/api/resumes?sort={s}&order=asc&page=3" for s in ("education", "experience", "result", "recruiter")],
+    *[f"/api/resumes?sort={s}&order=asc&page=3" for s in ("name", "job", "status", "waiting", "recruiter")],
     "/api/resumes/job-options",
 ]
 
@@ -68,6 +68,6 @@ def test_detail_and_neighbors_within_limit(seeded: TestClient, user: int) -> Non
     for url in (
         f"/api/resumes/{middle}",
         f"/api/resumes/{middle}/neighbors",
-        f"/api/resumes/{middle}/neighbors?q=大學&sort=result&order=asc&received_from=2000-01-01",
+        f"/api/resumes/{middle}/neighbors?q=大學&sort=status&order=asc&received_from=2000-01-01",
     ):
         assert timed_get(seeded, url, user) < LIMIT_SECONDS, url

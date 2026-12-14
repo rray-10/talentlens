@@ -107,7 +107,6 @@ export function ArchivedPage() {
         clearFilters={clearFilters}
         jobOptions={jobOptions.data?.items ?? []}
         jobOptionsLoading={jobOptions.isPending}
-        statusLabel="狀態（封存前）"
       />
       <div ref={tableTopRef}>{content}</div>
     </>

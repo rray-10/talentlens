@@ -1,9 +1,9 @@
-// P03 履歷列表的表格：勾選欄、8 個資料欄、未讀粗體、姓名後的標籤；每格都是真正的連結（可 Ctrl／中鍵另開分頁）
+// P03 履歷列表的表格：勾選欄、9 個資料欄、未讀粗體、姓名後的標籤；每格都是真正的連結（可 Ctrl／中鍵另開分頁）
 //
 // 暫時直接使用 antd Table：共用的 components/DataTable 目前不支援勾選欄。
 // 之後 DataTable 加上 rowSelection 時，可改回 DataTable（排序與分頁的串接邏輯與它相同）。
 import type { ReactNode } from 'react';
-import { Space, Table, Typography, type TableColumnsType, type TableProps } from 'antd';
+import { Space, Table, Tag, Typography, type TableColumnsType, type TableProps } from 'antd';
 import { Link } from 'react-router-dom';
 import { RESUME_SORT_FIELDS, type ResumeListItem, type ResumeSortField } from '../../api/resumes';
 import type { DataTablePagination, SortDirection } from '../../components/DataTable';
@@ -43,9 +43,27 @@ function orUnparsed(value: string | null): ReactNode {
 }
 
 function NameCell({ item }: { item: ResumeListItem }) {
+  return <>{orUnparsed(item.name)}</>;
+}
+
+/** 流程狀態欄：已結案顯示紅色「結案」與灰色的結案原因；未結案有流程階段就顯示階段，尚未進入流程顯示「—」 */
+function statusCell(item: ResumeListItem) {
+  const main =
+    item.closed_at !== null ? (
+      <>
+        <Tag color="red">結案</Tag>
+        {item.close_reason !== null ? <Tag>{item.close_reason}</Tag> : null}
+      </>
+    ) : item.stage === null ? (
+      EMPTY_TEXT
+    ) : (
+      stageTag(item.stage)
+    );
+  // 經由轉介的履歷在流程狀態欄標示（與流程階段並列）
   return (
-    <Space size={4}>
-      {orUnparsed(item.name)}
+    <Space size={4} wrap>
+      {main}
+      {item.origin === '轉介' ? <Tag color="purple">經由轉介</Tag> : null}
     </Space>
   );
 }
@@ -70,14 +88,14 @@ export function ResumeTable({
 }: ResumeTableProps) {
   // 整列可點：每一格都包成同一個連結，未讀時整列粗體
   const cell =
-    (render: (item: ResumeListItem) => ReactNode) =>
+    (render: (item: ResumeListItem) => ReactNode, wrap = false) =>
     (_value: unknown, item: ResumeListItem) => (
       <Link
         to={`/resumes/${item.id}${search}`}
         style={{
           display: 'block',
           color: 'inherit',
-          whiteSpace: 'nowrap',
+          whiteSpace: wrap ? 'normal' : 'nowrap',
           fontWeight: item.is_read ? undefined : 600,
         }}
       >
@@ -87,46 +105,43 @@ export function ResumeTable({
 
   const sortable = { sorter: true, sortDirections: SORT_DIRECTIONS } as const;
 
+  // 表頭與篩選名稱一致；key 即排序欄位（見後端 repo.SORT_COLUMNS）。寬度加總約 1200px，MacBook Pro 收合選單時不需水平捲動
   const columns: TableColumnsType<ResumeListItem> = [
     {
-      key: 'received_at',
+      key: 'applied',
       title: '投遞日期',
-      width: 150,
+      width: 120,
       ...sortable,
-      render: cell((item) => formatDateTime(item.received_at)),
+      render: cell((item) => formatDateTime(item.applied_at)),
     },
-    { key: 'name', title: '姓名', width: 160, ...sortable, render: cell((item) => <NameCell item={item} />) },
-    { key: 'job', title: '應徵職缺', width: 170, ...sortable, render: cell((item) => item.job_title) },
+    { key: 'name', title: '姓名', width: 110, ...sortable, render: cell((item) => <NameCell item={item} />, true) },
+    { key: 'job', title: '應徵職缺', width: 150, ...sortable, render: cell((item) => item.job_title, true) },
     {
-      key: 'result',
+      key: 'match',
       title: '配對結果',
-      width: 110,
+      width: 130,
       ...sortable,
-      render: cell((item) => matchTag(item.match_result)),
+      render: cell((item) => matchTag(item.match_result, item.referrable)),
     },
     {
       key: 'condition_summary',
       title: '條件摘要',
-      width: 260,
-      render: cell((item) => (item.condition_summary === '' ? EMPTY_TEXT : item.condition_summary)),
+      width: 200,
+      render: cell((item) => (item.condition_summary === '' ? EMPTY_TEXT : item.condition_summary), true),
     },
-    {
-      key: 'stage',
-      title: '流程階段',
-      width: 120,
-      render: cell((item) => (item.stage === null ? EMPTY_TEXT : stageTag(item.stage))),
-    },
+    { key: 'status', title: '流程狀態', width: 170, ...sortable, render: cell(statusCell) },
     {
       key: 'waiting',
-      title: '等待',
-      width: 80,
-      render: cell((item) => `${waitingDays(item.received_at)} 天`),
+      title: '待處理天數',
+      width: 100,
+      ...sortable,
+      render: cell((item) => (item.closed_at === null ? `${waitingDays(item.applied_at)} 天` : EMPTY_TEXT)),
     },
-    { key: 'source', title: '來源', width: 110, ...sortable, render: cell((item) => orUnparsed(item.source)) },
+    { key: 'source', title: '來源管道', width: 100, ...sortable, render: cell((item) => orUnparsed(item.source)) },
     {
       key: 'recruiter',
       title: '負責 HR',
-      width: 100,
+      width: 90,
       ...sortable,
       render: cell((item) => item.recruiter ?? EMPTY_TEXT),
     },

@@ -10,9 +10,9 @@ SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 
-def get_conn(path: Optional[Path] = None) -> sqlite3.Connection:
+def get_conn(path: Optional[Path] = None, *, check_same_thread: bool = True) -> sqlite3.Connection:
     # 路徑在呼叫時才決定，測試可以替換 DB_PATH
-    conn = sqlite3.connect(DB_PATH if path is None else path)
+    conn = sqlite3.connect(DB_PATH if path is None else path, check_same_thread=check_same_thread)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")  # 每條連線都要開，SQLite 預設關閉
     return conn

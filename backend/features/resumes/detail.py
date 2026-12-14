@@ -32,6 +32,34 @@ RESUME_FIELDS = (
 TIME_FIELDS = ("received_at", "applied_at", "closed_at")
 BOOL_FIELDS = ("parse_failed", "needs_manual_fill")
 
+# 待人工補填的必要欄位：缺少者列在提示中（欄位名稱與介面一致）。工作經歷、技能另外以清單判斷
+REQUIRED_TEXT_FIELDS = (
+    ("name", "姓名"),
+    ("phone", "電話"),
+    ("email", "Email"),
+    ("school", "學校"),
+    ("degree", "學歷"),
+    ("major", "科系"),
+)
+
+
+def missing_fields(resume: dict[str, object], work: list[object], skills: list[object]) -> list[str]:
+    """根據實際內容判斷待補的欄位（不看來源）：空白或沒有解析到的必要欄位。"""
+    missing = [label for key, label in REQUIRED_TEXT_FIELDS if not resume.get(key)]
+    if not work:
+        missing.append("工作經歷")
+    if not skills:
+        missing.append("技能")
+    return missing
+
+
+def _fit_of(conn: sqlite3.Connection, resume_id: int, job_id: int) -> dict[str, int]:
+    """已有轉介紀錄的職缺：目前履歷對該職缺的條件符合數（線框「必要 2/2 通過・加分 1/1」）。"""
+    from .matching import _facts
+    from .referral import job_fit
+
+    return job_fit(conn, _facts(conn, resume_id), job_id)
+
 
 def allowed_next_stages(stage: str | None, match_result: str, closed: bool) -> list[str]:
     """這份履歷可以改成的流程階段（與資料庫的流程守門一致；結案中不可改）。
@@ -237,7 +265,7 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
     # 轉介：這份履歷作為來源的轉介（聯繫紀錄僅人資可見）
     referrals = []
     for ref in conn.execute(
-        "SELECT f.id, f.status, f.converted_resume_id, f.converted_at, COALESCE(j.title, '未知') AS target_title"
+        "SELECT f.id, f.target_job_id, f.status, f.converted_resume_id, f.converted_at, COALESCE(j.title, '未知') AS target_title"
         " FROM referrals f JOIN jobs j ON j.id = f.target_job_id WHERE f.source_resume_id = ? ORDER BY f.id",
         (resume_id,),
     ):
@@ -261,16 +289,46 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         referrals.append(
             {
                 "id": ref["id"],
+                "target_job_id": ref["target_job_id"],
                 "target_job": ref["target_title"],
+                # 狀態跟著最近一次聯繫的結果；尚未聯繫時為「未回覆」
                 "status": ref["status"],
                 "converted_resume_id": ref["converted_resume_id"],
                 "converted_at": _to_iso(ref["converted_at"]),
+                "fit": _fit_of(conn, resume_id, ref["target_job_id"]),
                 "contacts": contacts,
             }
         )
+    # 可轉介的職缺直接列在轉介區塊：還沒有轉介紀錄者以「未回覆」呈現（id 為 None，第一次操作時才建立）
+    if editable and r["closed_at"] is None and r["match_result"] == "不符合":
+        from .referral import eligible_target_jobs
+
+        recorded = {ref["target_job_id"] for ref in conn.execute(
+            "SELECT target_job_id FROM referrals WHERE source_resume_id = ?", (resume_id,)
+        )}
+        for job in eligible_target_jobs(conn, resume_id):
+            if job["id"] in recorded:
+                continue
+            referrals.append(
+                {
+                    "id": None,
+                    "target_job_id": job["id"],
+                    "target_job": job["title"],
+                    "status": "未回覆",
+                    "converted_resume_id": None,
+                    "converted_at": None,
+                    "fit": {k: job[k] for k in ("required_pass", "required_total", "preferred_pass", "preferred_total")},
+                    "contacts": [],
+                }
+            )
 
     # 備註是 HR 內部紀錄：用人主管整塊不回傳
     notes = list_notes(conn, resume_id) if editable else None
+
+    from backend.features.resumes.matching import referrable_ids
+
+    # 配對結果「可轉介」：不符合且未結案，且有其他開放職缺可以符合（與列表相同的判斷）
+    referrable = not closed and r["match_result"] == "不符合" and resume_id in referrable_ids(conn, [resume_id])
 
     return {
         "resume": resume,
@@ -290,6 +348,8 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         "closed": closed,
         "stage_timeline": timeline,
         "allowed_stages": allowed_next_stages(r["stage"], r["match_result"], closed) if editable else [],
+        "missing_fields": missing_fields(resume, work, skills),
+        "referrable": referrable,
         "can_close": editable and not closed,
         "can_restore": editable and closed,
     }
