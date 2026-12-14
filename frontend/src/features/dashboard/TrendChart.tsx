@@ -41,7 +41,7 @@ const PRESET_OPTIONS = [
 const COMPARE_OPTIONS = [
   { label: '關閉', value: 'off' },
   { label: '去年同期', value: 'lastYear' },
-  { label: '自訂比較起日', value: 'custom' },
+  { label: '自訂起日', value: 'custom' },
 ];
 
 function niceMax(value: number): number {
@@ -142,6 +142,30 @@ export function TrendChart(props: TrendChartProps) {
             </div>
           )}
           <div>
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>對比期間</Typography.Text>
+            <div>
+              <Select
+                style={{ width: 150 }}
+                value={controls.compareMode}
+                options={COMPARE_OPTIONS}
+                onChange={(compareMode: CompareMode) => onControlsChange({ compareMode })}
+              />
+            </div>
+          </div>
+          {controls.compareMode === 'custom' && (
+            <div>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>對比起日</Typography.Text>
+              <div>
+                <Input
+                  type="date"
+                  aria-label="對比起日"
+                  value={controls.compareStart}
+                  onChange={(e) => e.target.value && onControlsChange({ compareStart: e.target.value })}
+                />
+              </div>
+            </div>
+          )}
+          <div>
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>職缺</Typography.Text>
             <div>
               <Select
@@ -156,35 +180,11 @@ export function TrendChart(props: TrendChartProps) {
               />
             </div>
           </div>
-          <div>
-            <Typography.Text type="secondary" style={{ fontSize: 13 }}>比較</Typography.Text>
-            <div>
-              <Select
-                style={{ width: 150 }}
-                value={controls.compareMode}
-                options={COMPARE_OPTIONS}
-                onChange={(compareMode: CompareMode) => onControlsChange({ compareMode })}
-              />
-            </div>
-          </div>
-          {controls.compareMode === 'custom' && (
-            <div>
-              <Typography.Text type="secondary" style={{ fontSize: 13 }}>比較起日</Typography.Text>
-              <div>
-                <Input
-                  type="date"
-                  aria-label="比較起日"
-                  value={controls.compareStart}
-                  onChange={(e) => e.target.value && onControlsChange({ compareStart: e.target.value })}
-                />
-              </div>
-            </div>
-          )}
         </Space>
 
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           單位：履歷數（筆）；{granularity === 'week' ? '按週' : '按月'}
-          {compareText && `；比較期：${compareText}（與本期等長）`}
+          {compareText && `；對比期間：${compareText}（與本期等長）`}
         </Typography.Text>
         {mockNotice && (
           <Typography.Text type="warning" style={{ fontSize: 12 }}>{mockNotice}</Typography.Text>
@@ -225,7 +225,7 @@ export function TrendChart(props: TrendChartProps) {
               fill={`url(#${gradientId})`}
             />
             <path d={pathOf(current)} fill="none" strokeWidth={1.5} strokeLinejoin="round" style={{ stroke: 'var(--tl-chart-line)' }} />
-            {/* 比較期：虛線 */}
+            {/* 對比期間：虛線 */}
             {compare && (
               <path d={pathOf(compare)} fill="none" strokeWidth={1.25} strokeDasharray="5 4" style={{ stroke: 'var(--tl-muted)' }} />
             )}

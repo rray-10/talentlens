@@ -24,6 +24,8 @@ export interface DateRange {
   end: string; // YYYY-MM-DD，含
 }
 
+export type CompareMode = 'off' | 'lastYear' | 'custom';
+
 export interface LabelCount {
   label: string;
   count: number;
@@ -31,9 +33,9 @@ export interface LabelCount {
 
 /** 轉換率；分母為 0 時為 null，畫面顯示「—」 */
 export interface StageRates {
-  matched: number | null;
-  interview: number | null;
-  hired: number | null;
+  matched: number | null; // 符合 ÷ 收到
+  interview: number | null; // 面試中 ÷ 符合
+  hired: number | null; // 已錄取 ÷ 面試中
 }
 
 export interface FunnelCounts {
@@ -53,16 +55,38 @@ export interface FunnelTotal extends FunnelCounts {
   rates: StageRates;
 }
 
+export interface SourceRow extends FunnelCounts {
+  source: string;
+  rates: StageRates;
+}
+
+export interface SourceReport {
+  total: FunnelTotal;
+  by_source: SourceRow[];
+}
+
+export interface WeekSummary {
+  received: number;
+  parse_failed: number;
+  matched: number;
+  closed: number;
+}
+
 export interface WeeklyReport {
   period: Period;
-  previous_period: Period;
+  compare_mode: CompareMode;
+  /** 對比期間關閉時為 null */
+  previous_period: Period | null;
+  summary: WeekSummary;
+  previous_summary: WeekSummary | null;
   close_reasons: LabelCount[];
   status_counts: LabelCount[];
   funnel: {
     total: FunnelTotal;
     by_job: FunnelRow[];
   };
-  previous_funnel: { total: FunnelTotal };
+  previous_funnel: { total: FunnelTotal } | null;
+  sources: SourceReport;
   /** 資料時間（台北時間 YYYY-MM-DD HH:MM）；各狀態人數為此時的目前狀態 */
   generated_at: string;
 }

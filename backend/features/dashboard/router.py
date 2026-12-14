@@ -66,11 +66,13 @@ def get_report(
     start: date,
     end: date,
     job_ids: Optional[List[int]] = Query(default=None),
+    compare_mode: str = Query(default="off", pattern="^(off|lastYear|custom)$"),
+    compare_start: Optional[date] = None,
     user_id: int = Depends(current_user_id),
 ) -> dict:
     with closing(get_conn(request.app.state.db_path)) as conn:
         try:
-            return report(conn, user_id, Period(start, end), job_ids)
+            return report(conn, user_id, Period(start, end), job_ids, compare_mode, compare_start)
         except AppError as exc:
             _raise(exc)
 
@@ -81,12 +83,14 @@ def get_report_pdf(
     start: date,
     end: date,
     job_ids: Optional[List[int]] = Query(default=None),
+    compare_mode: str = Query(default="off", pattern="^(off|lastYear|custom)$"),
+    compare_start: Optional[date] = None,
     user_id: int = Depends(current_user_id),
 ) -> Response:
     with closing(get_conn(request.app.state.db_path)) as conn:
         """週報 PDF（US-15）：與畫面共用 report() 資料，權限同週報。"""
         try:
-            data = report(conn, user_id, Period(start, end), job_ids)
+            data = report(conn, user_id, Period(start, end), job_ids, compare_mode, compare_start)
         except AppError as exc:
             _raise(exc)
         exporter = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()["name"]

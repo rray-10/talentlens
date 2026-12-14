@@ -153,10 +153,26 @@ class DashboardTests(unittest.TestCase):
             {"待確認": 3, "不符合": 0, "待聯繫": 1, "已聯繫": 0, "已安排面試": 0, "錄取": 1, "未錄取": 0},
         )
 
-    def test_previous_period_is_same_length_right_before(self):
-        r = report(self.conn, 1, LAST_WEEK)
+    def test_previous_period_custom_is_same_length(self):
+        r = report(self.conn, 1, LAST_WEEK, compare_mode="custom", compare_start=date(2026, 11, 23))
         self.assertEqual(r["previous_period"], {"start": "2026-11-23", "end": "2026-11-29"})
         self.assertEqual(r["previous_summary"]["received"], 0)
+
+    def test_compare_off_has_no_previous(self):
+        r = report(self.conn, 1, LAST_WEEK)
+        self.assertIsNone(r["previous_period"])
+        self.assertIsNone(r["previous_summary"])
+        self.assertIsNone(r["previous_funnel"])
+
+    def test_compare_last_year_shifts_twelve_months(self):
+        r = report(self.conn, 1, LAST_WEEK, compare_mode="lastYear")
+        self.assertEqual(r["previous_period"], {"start": "2025-11-30", "end": "2025-12-06"})
+
+    def test_source_breakdown_totals_match_funnel(self):
+        r = report(self.conn, 1, LAST_WEEK)
+        src = r["sources"]
+        self.assertEqual(src["total"]["received"], r["funnel"]["total"]["received"])
+        self.assertEqual(sum(row["received"] for row in src["by_source"]), 5)
 
     def test_report_recruiter_scope(self):
         r = report(self.conn, 2, LAST_WEEK)
