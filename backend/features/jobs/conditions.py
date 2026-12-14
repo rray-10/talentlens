@@ -6,6 +6,9 @@
 # Excel 欄位（第一列為標題，順序不限）：職缺、類型（必要／加分）、條件種類、條件內容
 # 條件種類：學歷、技能關鍵字、語言、證照、工作年資、期望薪資、可配合排班、自由文字
 # 寫入方式：同一批次中出現的職缺，舊的條件設為停用（保留歷史），新的條件寫入同一個批次。
+#
+# 同一個端點也接受「職缺表」（主管提供的徵才資料）：標題列有部門、招募負責人、用人主管時，
+# 改為新增職缺與其條件（已有的職缺只更新條件），規則見 job_import.py。回應的 kind 為 "jobs" 或 "conditions"。
 import io
 import re
 import sqlite3
@@ -50,17 +53,28 @@ def _parse_content(kind: str, raw: str) -> tuple[str | None, str | None, str | N
     return "包含", text, None, None if text else f"{kind}條件內容不可空白"
 
 
-def parse_rows(content: bytes) -> tuple[list[dict[str, Any]], list[str]]:
-    """讀取 Excel，回傳列資料與檔案層級的錯誤。每列含 row（Excel 列號）、job_title、type、kind、raw 與錯誤。"""
+def read_sheet(content: bytes) -> tuple[list[tuple], list[str]]:
+    """讀取 Excel 第一個工作表的所有列（含標題列），回傳 (列, 檔案層級的錯誤)。"""
     try:
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     except Exception:  # noqa: BLE001 - 任何無法開啟的檔案都回報同一訊息
         return [], ["無法讀取 Excel 檔案，請確認是 .xlsx 格式"]
-    sheet = wb.active
-    rows = list(sheet.iter_rows(values_only=True))
+    rows = list(wb.active.iter_rows(values_only=True))
     wb.close()
     if not rows:
         return [], ["檔案是空的"]
+    return rows, []
+
+
+def parse_rows(content: bytes) -> tuple[list[dict[str, Any]], list[str]]:
+    """讀取 Excel，回傳列資料與檔案層級的錯誤。每列含 row（Excel 列號）、job_title、type、kind、raw 與錯誤。"""
+    rows, file_errors = read_sheet(content)
+    if file_errors:
+        return [], file_errors
+    return parse_sheet(rows)
+
+
+def parse_sheet(rows: list[tuple]) -> tuple[list[dict[str, Any]], list[str]]:
     header = [str(c).strip() if c is not None else "" for c in rows[0]]
     missing = [h for h in HEADERS if h not in header]
     if missing:
@@ -154,11 +168,18 @@ def import_conditions(
     content = file.file.read(MAX_BYTES + 1)  # 同步讀取：資料庫連線與請求在同一執行緒
     if len(content) > MAX_BYTES:
         raise ApiError(400, "FILE_TOO_LARGE", "檔案超過 2 MB")
-    rows, file_errors = parse_rows(content)
+    sheet, file_errors = read_sheet(content)
+    if file_errors:
+        raise ApiError(400, "INVALID_FILE", file_errors[0])
+    from backend.features.jobs import job_import  # 延後匯入：job_import 也會用到本模組
+
+    if job_import.is_job_sheet([job_import.text(c) for c in sheet[0]]):
+        return _import_jobs(request, conn, user, sheet, file.filename or "upload.xlsx", dry_run)
+    rows, file_errors = parse_sheet(sheet)
     if file_errors:
         raise ApiError(400, "INVALID_FILE", file_errors[0])
     checked = validate(conn, rows)
-    result = {"dry_run": dry_run, "rows": checked, "summary": _summary(checked), "imported": False}
+    result = {"kind": "conditions", "dry_run": dry_run, "rows": checked, "summary": _summary(checked), "imported": False}
     if dry_run:
         return result
     if any(r["error"] for r in checked):
@@ -171,4 +192,35 @@ def import_conditions(
                ip=request.client.host if request.client else None)
     conn.commit()
     result.update(imported=True, batch_id=batch_id, re_evaluated=re_evaluated)
+    return result
+
+
+def _import_jobs(request: Request, conn: sqlite3.Connection, user: CurrentUser, sheet: list[tuple],
+                 file_name: str, dry_run: bool) -> dict[str, Any]:
+    """職缺表（主管提供的徵才資料）：新增職缺與其條件，已有的職缺只更新條件。規則見 job_import.py。"""
+    from backend.features.jobs import job_import
+
+    rows, file_error = job_import.parse_rows(sheet)
+    if file_error:
+        raise ApiError(400, "INVALID_FILE", file_error)
+    if len(rows) > MAX_ROWS:
+        raise ApiError(400, "INVALID_FILE", f"列數超過上限 {MAX_ROWS} 列")
+    checked = job_import.validate(conn, rows)
+    summary = job_import.summary(checked)
+    result = {"kind": "jobs", "dry_run": dry_run, "rows": job_import.public_rows(checked), "summary": summary,
+              "imported": False}
+    if dry_run:
+        return result
+    if summary["errors"]:
+        raise ApiError(400, "VALIDATION_ERROR", "有錯誤列，整批未匯入；請修正後重新上傳")
+    if summary["valid"] + summary["updated"] == 0:
+        raise ApiError(400, "EMPTY", "沒有要新增或更新的職缺：檔案中的職缺系統都已經有了，且沒有填條件")
+    try:
+        created, updated, re_evaluated = job_import.store_jobs(
+            conn, checked, file_name, user.id, request.client.host if request.client else None)
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        raise ApiError(409, "TITLE_EXISTS", "已有同名職缺，請重新預覽")
+    conn.commit()
+    result.update(imported=True, created=created, updated=updated, re_evaluated=re_evaluated)
     return result
