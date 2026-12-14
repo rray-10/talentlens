@@ -35,7 +35,6 @@ function ConditionTable({ items }: { items: JobConditionItem[] }) {
         { title: '條件種類', dataIndex: 'kind', width: 120 },
         { title: '條件內容', dataIndex: 'value' },
         { title: 'Excel 原文', dataIndex: 'raw_text' },
-        { title: '列號', dataIndex: 'source_row', width: 70 },
       ]}
     />
   );
