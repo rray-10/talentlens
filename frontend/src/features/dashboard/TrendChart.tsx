@@ -1,28 +1,56 @@
-// 近四週收件趨勢（折線圖）。未選職缺時顯示全部職缺總計（單線、淡面積漸層）；
-// 多選職缺時每個職缺各一條線。本週連線為虛線並標示「本週・統計中」；完成週為實線。
-// Tooltip：滑鼠移入或觸控點選顯示日期區間、職缺與收件數（單位：筆）。
+// 收件趨勢：期間（近四週／近半年／近一年／自訂）、職缺（全部或單一）、比較（關閉／去年同期／自訂起日）。
+// 本期實線、比較期虛線；同一個提示框顯示兩期各自的日期與收件數。尚未結束的週或月標記「統計中」，沒有資料的點留空。
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Card, Select, Space, Typography } from 'antd';
-import type { JobOption, TrendWeek } from './types';
+import { Button, Card, Input, Select, Space, Typography } from 'antd';
+import type { Bucket, CompareMode, Granularity, TrendPreset } from './trend';
+import type { DateRange, JobOption } from './types';
+
+export interface TrendControls {
+  preset: TrendPreset;
+  custom: DateRange;
+  jobIds: number[];
+  compareMode: CompareMode;
+  compareStart: string;
+}
 
 export interface TrendSeries {
   key: string;
   label: string;
-  weeks: TrendWeek[];
+  color: string; // CSS 顏色，例如 var(--tl-series-0)
+  current: Bucket[];
+  compare: Bucket[] | null;
 }
 
 export interface TrendChartProps {
-  /** 未選職缺時為單一「全部職缺總計」；多選時每個職缺一條 */
-  series: TrendSeries[];
+  controls: TrendControls;
+  onControlsChange: (patch: Partial<TrendControls>) => void;
   jobs: JobOption[];
-  selectedJobIds: number[];
-  onChange: (jobIds: number[]) => void;
+  /** 每條線：未選職缺或單一職缺時只有一條（總計）；多選時每個職缺一條 */
+  series: TrendSeries[];
+  granularity: Granularity;
+  /** 比較期的實際起迄日文字，例如「2025/11/30–2025/12/06」 */
+  compareText: string | null;
+  /** 有示意資料時顯示的說明；null 代表全部為真資料 */
+  mockNotice: string | null;
+  error?: boolean;
 }
 
 const H = 250;
-const PAD = { left: 44, right: 16, top: 26, bottom: 50 };
+const PAD = { left: 44, right: 16, top: 26, bottom: 56 };
 const FONT = 12;
 const TICKS = 4;
+
+const PRESET_OPTIONS = [
+  { label: '近四週', value: 'weeks4' },
+  { label: '近半年', value: 'half' },
+  { label: '近一年', value: 'year' },
+  { label: '自訂', value: 'custom' },
+];
+const COMPARE_OPTIONS = [
+  { label: '關閉', value: 'off' },
+  { label: '去年同期', value: 'lastYear' },
+  { label: '自訂起日', value: 'custom' },
+];
 
 function niceMax(value: number): number {
   if (value <= 4) return 4;
@@ -30,19 +58,18 @@ function niceMax(value: number): number {
   return Math.ceil(value / step) * step;
 }
 
-function dateLabel(iso: string): string {
-  return iso.slice(5).replace('-', '/');
-}
+const short = (iso: string) => iso.slice(5).replace('-', '/');
+const monthLabel = (iso: string) => iso.slice(0, 7).replace('-', '/');
+const rangeText = (b: Bucket | Pick<Bucket, 'start' | 'end'>, granularity: Granularity) =>
+  granularity === 'month' ? monthLabel(b.start) : `${short(b.start)}–${short(b.end)}`;
 
-interface Active {
-  seriesIndex: number;
-  weekIndex: number;
-}
-
-export function TrendChart({ series, jobs, selectedJobIds, onChange }: TrendChartProps) {
+export function TrendChart(props: TrendChartProps) {
+  const { controls, onControlsChange, jobs, series, granularity, compareText, mockNotice, error } = props;
+  const primary = series[0];
+  const current = primary?.current ?? [];
+  const single = series.length <= 1;
   const gradientId = useId();
-  const [active, setActive] = useState<Active | null>(null);
-  // 依容器實際寬度繪圖：字級即實際像素，不會隨寬度等比放大
+  const [active, setActive] = useState<number | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [W, setW] = useState(640);
   useEffect(() => {
@@ -54,184 +81,267 @@ export function TrendChart({ series, jobs, selectedJobIds, onChange }: TrendChar
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const isTotal = selectedJobIds.length === 0;
-  const weeks = series[0]?.weeks ?? [];
-  const columns = Math.max(1, weeks.length);
+
+  const columns = Math.max(1, current.length);
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
   const colW = plotW / columns;
-  const yMax = niceMax(Math.max(0, ...series.flatMap((s) => s.weeks.map((w) => w.count))));
+  const values = series.flatMap((sr) => [...sr.current, ...(sr.compare ?? [])]).map((b) => b.count ?? 0);
+  const yMax = niceMax(Math.max(0, ...values));
   const xOf = (i: number) => PAD.left + colW * (i + 0.5);
   const yOf = (count: number) => PAD.top + plotH * (1 - count / yMax);
-  const seriesColor = (i: number) => `var(--tl-series-${i % 6})`;
+
+  /** 依序畫線段；null 會切斷線條（留空） */
+  const pathOf = (buckets: Bucket[]) => {
+    let d = '';
+    let pen = false;
+    buckets.forEach((b, i) => {
+      if (b.count === null) {
+        pen = false;
+        return;
+      }
+      d += `${pen ? 'L' : 'M'}${xOf(i)},${yOf(b.count)} `;
+      pen = true;
+    });
+    return d.trim();
+  };
+
+  const activeBucket = active !== null ? current[active] : undefined;
+  const tipLines: string[] = [];
+  if (active !== null) {
+    series.forEach((sr) => {
+      const b = sr.current[active];
+      if (b) tipLines.push(`${sr.label}：${b.count ?? '—'} 筆`);
+    });
+    if (activeBucket) tipLines.unshift(`本期 ${rangeText(activeBucket, granularity)}${activeBucket.current ? '（統計中）' : ''}`);
+    series.forEach((sr) => {
+      const b = sr.compare?.[active];
+      if (b) tipLines.push(`${sr.label} 比較期：${b.count ?? '—'} 筆`);
+    });
+  }
 
   return (
     <Card
-      title="近四週收件趨勢"
-      extra={
-        <Space.Compact>
-          <Select
-            mode="multiple"
-            showSearch
-            style={{ minWidth: 240 }}
-            placeholder="全部職缺（總計）"
-            value={selectedJobIds}
-            onChange={(values: number[]) => onChange(values)}
-            optionFilterProp="label"
-            options={jobs.map((j) => ({ label: j.title, value: j.id }))}
-            maxTagCount={2}
-            maxTagPlaceholder={(omitted) => `+${omitted.length}`}
-          />
-          <Button onClick={() => onChange([])} disabled={isTotal}>
-            清除
-          </Button>
-        </Space.Compact>
-      }
+      title="收件趨勢"
       styles={{ body: { background: 'var(--tl-chart-panel)', borderRadius: 12 } }}
     >
-      <Space direction="vertical" size={8} style={{ width: '100%' }}>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          單位：履歷數（筆）
-        </Typography.Text>
-
-        {!isTotal && (
-          <Space wrap size={[16, 4]}>
-            {series.map((s, i) => (
-              <Typography.Text key={s.key} style={{ fontSize: 13 }}>
-                <span
-                  aria-hidden="true"
-                  style={{ display: 'inline-block', width: 12, height: 3, borderRadius: 2, background: seriesColor(i), marginRight: 6, verticalAlign: 'middle' }}
+      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space wrap size={[12, 8]} align="end">
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>期間</Typography.Text>
+            <div>
+              <Select
+                style={{ width: 140 }}
+                value={controls.preset}
+                options={PRESET_OPTIONS}
+                onChange={(preset: TrendPreset) => onControlsChange({ preset })}
+              />
+            </div>
+          </div>
+          {controls.preset === 'custom' && (
+            <div>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>起迄</Typography.Text>
+              <div>
+                <Space.Compact>
+                <Input
+                  type="date"
+                  aria-label="自訂起日"
+                  value={controls.custom.start}
+                  onChange={(e) => onControlsChange({ custom: { ...controls.custom, start: e.target.value } })}
                 />
-                {s.label}
-              </Typography.Text>
+                <Input
+                  type="date"
+                  aria-label="自訂迄日"
+                  value={controls.custom.end}
+                  onChange={(e) => onControlsChange({ custom: { ...controls.custom, end: e.target.value } })}
+                />
+              </Space.Compact>
+              </div>
+            </div>
+          )}
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>對比期間</Typography.Text>
+            <div>
+              <Select
+                style={{ width: 150 }}
+                value={controls.compareMode}
+                options={COMPARE_OPTIONS}
+                onChange={(compareMode: CompareMode) => onControlsChange({ compareMode })}
+              />
+            </div>
+          </div>
+          {controls.compareMode === 'custom' && (
+            <div>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>對比起日</Typography.Text>
+              <div>
+                <Input
+                  type="date"
+                  aria-label="對比起日"
+                  value={controls.compareStart}
+                  onChange={(e) => e.target.value && onControlsChange({ compareStart: e.target.value })}
+                />
+              </div>
+            </div>
+          )}
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>職缺</Typography.Text>
+            <div>
+              <Space.Compact>
+                <Select
+                  mode="multiple"
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ minWidth: 240 }}
+                  placeholder="全部職缺（總計）"
+                  value={controls.jobIds}
+                  onChange={(values: number[]) => onControlsChange({ jobIds: values })}
+                  options={jobs.map((j) => ({ label: j.title, value: j.id }))}
+                  maxTagCount={2}
+                  maxTagPlaceholder={(omitted) => `+${omitted.length}`}
+                />
+                <Button onClick={() => onControlsChange({ jobIds: [] })} disabled={controls.jobIds.length === 0}>
+                  清除
+                </Button>
+              </Space.Compact>
+            </div>
+          </div>
+        </Space>
+
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          單位：履歷數（筆）；{granularity === 'week' ? '按週' : '按月'}
+          {compareText && `；對比期間：${compareText}（與本期等長）`}
+        </Typography.Text>
+        {mockNotice && (
+          <Typography.Text type="warning" style={{ fontSize: 12 }}>{mockNotice}</Typography.Text>
+        )}
+        {error && <Typography.Text type="danger">趨勢資料讀取失敗</Typography.Text>}
+
+        {!single && (
+          <Space size={16} wrap>
+            {series.map((sr) => (
+              <Space key={sr.key} size={6}>
+                <span aria-hidden="true" style={{ display: 'inline-block', width: 14, height: 3, borderRadius: 2, background: sr.color }} />
+                <Typography.Text style={{ fontSize: 13 }}>{sr.label}</Typography.Text>
+              </Space>
             ))}
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>實線為本期，虛線為比較期</Typography.Text>
           </Space>
         )}
-
         <div ref={wrapRef} style={{ width: '100%' }}>
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          width={W}
-          height={H}
-          role="img"
-          aria-label={series
-            .map((s) => `${s.label}：` + s.weeks.map((w) => `${w.start} 至 ${w.end} ${w.count} 筆`).join('；'))
-            .join('。')}
-          style={{ display: 'block', overflow: 'visible' }}
-          onPointerLeave={() => setActive(null)}
-        >
-          <defs>
-            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" style={{ stopColor: 'var(--tl-chart-line)', stopOpacity: 0.12 }} />
-              <stop offset="100%" style={{ stopColor: 'var(--tl-chart-line)', stopOpacity: 0 }} />
-            </linearGradient>
-          </defs>
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            width={W}
+            height={H}
+            role="img"
+            aria-label={current.map((b) => `${rangeText(b, granularity)} ${b.count ?? '無資料'} 筆`).join('；')}
+            style={{ display: 'block', overflow: 'visible' }}
+            onPointerLeave={() => setActive(null)}
+          >
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" style={{ stopColor: 'var(--tl-chart-line)', stopOpacity: 0.12 }} />
+                <stop offset="100%" style={{ stopColor: 'var(--tl-chart-line)', stopOpacity: 0 }} />
+              </linearGradient>
+            </defs>
 
-          {/* 水平格線與整數刻度（零基準） */}
-          {Array.from({ length: TICKS + 1 }, (_, k) => {
-            const value = Math.round((yMax * k) / TICKS);
-            const y = yOf(value);
-            return (
-              <g key={`grid-${k}`}>
-                <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y} style={{ stroke: 'var(--tl-chart-grid)' }} strokeDasharray={k === 0 ? undefined : '4 4'} />
-                <text x={PAD.left - 8} y={y + 4} textAnchor="end" fontSize={FONT} style={{ fill: 'var(--tl-muted)' }}>
-                  {value}
-                </text>
-              </g>
-            );
-          })}
+            {Array.from({ length: TICKS + 1 }, (_, k) => {
+              const value = Math.round((yMax * k) / TICKS);
+              const y = yOf(value);
+              return (
+                <g key={`grid-${k}`}>
+                  <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y} style={{ stroke: 'var(--tl-chart-grid)' }} strokeDasharray={k === 0 ? undefined : '4 4'} />
+                  <text x={PAD.left - 8} y={y + 4} textAnchor="end" fontSize={FONT} style={{ fill: 'var(--tl-muted)' }}>{value}</text>
+                </g>
+              );
+            })}
 
-          {/* 總計模式：淡面積漸層 */}
-          {isTotal && series[0] && (
-            <path
-              d={[
-                ...series[0].weeks.map((w, i) => `${i === 0 ? 'M' : 'L'}${xOf(i)},${yOf(w.count)}`),
-                `L${xOf(series[0].weeks.length - 1)},${PAD.top + plotH}`,
-                `L${xOf(0)},${PAD.top + plotH}`,
-                'Z',
-              ].join(' ')}
-              fill={`url(#${gradientId})`}
-            />
-          )}
-
-          {/* 折線：完成週實線；連到本週的最後一段虛線 */}
-          {series.map((s, si) => {
-            const color = isTotal ? 'var(--tl-chart-line)' : seriesColor(si);
-            // 每個系列各自計算本週位置；載入中（空陣列）時不繪製
-            if (s.weeks.length === 0) return null;
-            const pts = s.weeks.map((w, i) => ({ x: xOf(i), y: yOf(w.count) }));
-            const curIdx = s.weeks.findIndex((w) => w.current);
-            const solidEnd = curIdx > 0 ? curIdx - 1 : pts.length - 1;
-            const solid = pts.slice(0, solidEnd + 1).map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
-            const dashed =
-              curIdx > 0
-                ? `M${pts[curIdx - 1].x},${pts[curIdx - 1].y} L${pts[curIdx].x},${pts[curIdx].y}`
-                : '';
-            return (
-              <g key={s.key}>
-                <path d={solid} fill="none" strokeWidth={1.25} strokeLinejoin="round" strokeLinecap="round" style={{ stroke: color }} />
-                {dashed && (
-                  <path d={dashed} fill="none" strokeWidth={1.25} strokeDasharray="4 3" strokeLinecap="round" style={{ stroke: color }} />
+            {/* 單一線：淡面積漸層＋實線；多線：每條一色，本期實線、比較期虛線 */}
+            {single && (
+              <path
+                d={`${pathOf(current)} L${xOf(current.length - 1)},${PAD.top + plotH} L${xOf(0)},${PAD.top + plotH} Z`}
+                fill={`url(#${gradientId})`}
+              />
+            )}
+            {series.map((sr) => (
+              <g key={`line-${sr.key}`} pointerEvents="none">
+                {sr.compare && (
+                  <path d={pathOf(sr.compare)} fill="none" strokeWidth={1.25} strokeDasharray="5 4" style={{ stroke: sr.color, opacity: single ? 1 : 0.7 }} />
                 )}
-                {s.weeks.map((w, i) => {
-                  const cx = xOf(i);
-                  const cy = yOf(w.count);
-                  const isActive = active?.seriesIndex === si && active?.weekIndex === i;
-                  return (
-                    <g
-                      key={w.start}
-                      onPointerEnter={() => setActive({ seriesIndex: si, weekIndex: i })}
-                      onClick={() => setActive({ seriesIndex: si, weekIndex: i })}
-                      tabIndex={0}
-                      onFocus={() => setActive({ seriesIndex: si, weekIndex: i })}
-                      onBlur={() => setActive(null)}
-                      aria-label={`${dateLabel(w.start)}–${dateLabel(w.end)}：${w.count} 筆`}
-                      style={{ cursor: 'pointer', outline: 'none' }}
-                    >
-                      {/* 放大的透明命中區，方便滑鼠與觸控 */}
-                      <circle cx={cx} cy={cy} r={12} fill="transparent" />
-                      <circle
-                        cx={cx}
-                        cy={cy}
-                        r={w.current ? 3.5 : 3}
-                        strokeWidth={1.25}
-                        style={{
-                          fill: w.current ? 'var(--tl-chart-current)' : 'var(--tl-chart-panel)',
-                          stroke: w.current ? 'var(--tl-chart-current)' : color,
-                        }}
-                      />
-                      <text x={cx} y={cy - 9} textAnchor="middle" fontSize={FONT} style={{ fill: 'var(--tl-text)' }}>
-                        {w.count}
-                      </text>
-                      {isActive && (
-                        <g pointerEvents="none">
-                          <rect x={cx - 74} y={cy - 46} width={148} height={24} rx={6} style={{ fill: 'var(--tl-surface)', stroke: 'var(--tl-line)' }} />
-                          <text x={cx} y={cy - 30} textAnchor="middle" fontSize={FONT} style={{ fill: 'var(--tl-text)' }}>
-                            {`${isTotal ? '' : `${s.label}　`}${dateLabel(w.start)}–${dateLabel(w.end)}：${w.count} 筆`}
-                          </text>
-                        </g>
-                      )}
+                <path d={pathOf(sr.current)} fill="none" strokeWidth={single ? 1.5 : 2} strokeLinejoin="round" style={{ stroke: sr.color }} />
+                {single && sr.compare?.map((b, i) =>
+                  b.count === null ? null : (
+                    <g key={`cmp-${b.start}-${i}`}>
+                      <circle cx={xOf(i)} cy={yOf(b.count)} r={2.5} strokeWidth={1} style={{ fill: 'var(--tl-chart-panel)', stroke: 'var(--tl-muted)' }} />
+                      <text x={xOf(i)} y={yOf(b.count) + 14} textAnchor="middle" fontSize={FONT - 1} style={{ fill: 'var(--tl-muted)' }}>{b.count}</text>
                     </g>
-                  );
-                })}
+                  ),
+                )}
+                {!single && sr.current.map((b, i) =>
+                  b.count === null ? null : (
+                    <g key={`pt-${sr.key}-${i}`}>
+                      <circle cx={xOf(i)} cy={yOf(b.count)} r={2.5} style={{ fill: sr.color }} />
+                      <text x={xOf(i)} y={yOf(b.count) - 7} textAnchor="middle" fontSize={FONT - 1} style={{ fill: sr.color }}>{b.count}</text>
+                    </g>
+                  ),
+                )}
               </g>
-            );
-          })}
+            ))}
 
-          {/* X 軸標籤；本週加註「本週・統計中」 */}
-          {weeks.map((w, i) => (
-            <g key={`x-${w.start}`}>
-              <text x={xOf(i)} y={PAD.top + plotH + 18} textAnchor="middle" fontSize={FONT} style={{ fill: w.current ? 'var(--tl-chart-current)' : 'var(--tl-muted)' }}>
-                {`${dateLabel(w.start)}–${dateLabel(w.end)}`}
-              </text>
-              {w.current && (
-                <text x={xOf(i)} y={PAD.top + plotH + 34} textAnchor="middle" fontSize={FONT} style={{ fill: 'var(--tl-chart-current)' }}>
-                  本週・統計中
+            {current.map((b, i) => (
+              <g
+                key={`${b.start}-${i}`}
+                onPointerEnter={() => setActive(i)}
+                onClick={() => setActive(i)}
+                tabIndex={0}
+                onFocus={() => setActive(i)}
+                onBlur={() => setActive(null)}
+                aria-label={`${rangeText(b, granularity)}：${b.count ?? '無資料'} 筆`}
+                style={{ cursor: 'pointer', outline: 'none' }}
+              >
+                <rect x={xOf(i) - colW / 2} y={PAD.top} width={colW} height={plotH} fill="transparent" />
+                {single && b.count !== null && (
+                  <>
+                    <circle
+                      cx={xOf(i)}
+                      cy={yOf(b.count)}
+                      r={b.current ? 3.5 : 3}
+                      strokeWidth={1.25}
+                      style={{
+                        fill: b.current ? 'var(--tl-chart-current)' : 'var(--tl-chart-panel)',
+                        stroke: b.current ? 'var(--tl-chart-current)' : 'var(--tl-chart-line)',
+                      }}
+                    />
+                    <text x={xOf(i)} y={yOf(b.count) - 9} textAnchor="middle" fontSize={FONT} style={{ fill: 'var(--tl-text)' }}>{b.count}</text>
+                  </>
+                )}
+                <text x={xOf(i)} y={PAD.top + plotH + 18} textAnchor="middle" fontSize={FONT} style={{ fill: b.current ? 'var(--tl-chart-current)' : 'var(--tl-muted)' }}>
+                  {rangeText(b, granularity)}
                 </text>
-              )}
-            </g>
-          ))}
-        </svg>
+                {b.current && (
+                  <text x={xOf(i)} y={PAD.top + plotH + 34} textAnchor="middle" fontSize={FONT} style={{ fill: 'var(--tl-chart-current)' }}>統計中</text>
+                )}
+              </g>
+            ))}
+
+            {activeBucket && tipLines.length > 0 && (
+              <g pointerEvents="none">
+                {(() => {
+                  const x = xOf(active ?? 0);
+                  const w = 240;
+                  const h = 12 + tipLines.length * 18;
+                  const left = Math.min(Math.max(PAD.left, x - w / 2), W - PAD.right - w);
+                  return (
+                    <>
+                      <rect x={left} y={4} width={w} height={h} rx={6} style={{ fill: 'var(--tl-surface)', stroke: 'var(--tl-line)' }} />
+                      {tipLines.map((line, k) => (
+                        <text key={line} x={left + 10} y={4 + 18 + k * 18} fontSize={FONT} style={{ fill: 'var(--tl-text)' }}>{line}</text>
+                      ))}
+                    </>
+                  );
+                })()}
+              </g>
+            )}
+          </svg>
         </div>
       </Space>
     </Card>
