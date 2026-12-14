@@ -6,15 +6,16 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from backend import db
 from backend.core.access_log import log_access
 
-from . import detail, flow, matching, referral, repo
+from . import detail, export, flow, matching, referral, repo
 from .flow import FlowError
 
 TAIPEI = timezone(timedelta(hours=8))
@@ -202,6 +203,45 @@ def list_archived(
         "page": result.page,
         "page_size": result.page_size,
     }
+
+
+@router.get("/export.xlsx")
+def export_resumes(
+    request: Request,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    query: Annotated[ListQuery, Depends(list_query)],
+) -> Response:
+    """P03「匯出 Excel」：依目前的篩選、搜尋與排序匯出全部符合的履歷（不分頁）。
+    資料範圍與列表相同；用人主管 403；超過 MAX_EXPORT_ROWS 筆回 400。
+
+    注意：此路由要寫在 /{resume_id} 之前，否則會被當成履歷 id。
+    """
+    _require_editor(user)
+    with closing(db.get_conn()) as conn:
+        try:
+            items = repo.list_resumes_for_export(
+                conn, user, query.filters, sort=query.sort, order=query.order,
+                limit=export.MAX_EXPORT_ROWS,
+            )
+        except repo.ExportTooLargeError as err:
+            raise _bad_request(
+                "EXPORT_TOO_LARGE",
+                f"符合條件的履歷有 {err.total} 筆，一次最多匯出 {err.limit} 筆，請縮小篩選範圍",
+            ) from None
+        content = export.build_workbook(items)
+        # 紀錄只寫動作，不含履歷內容與篩選關鍵字（硬性規則 12）
+        log_access(conn, "export_excel", user_id=user.id, target_type="resume_list", ip=_client_ip(request))
+        conn.commit()
+
+    filename = f"履歷_{datetime.now(TAIPEI):%Y%m%d}.xlsx"
+    return Response(
+        content=content,
+        media_type=export.XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": f"attachment; filename=\"resumes.xlsx\"; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 class StageBody(BaseModel):

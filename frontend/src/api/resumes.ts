@@ -17,7 +17,7 @@ export const MATCH_RESULT_OPTIONS = ['待確認', '符合', '不符合'] as cons
 export const MATCH_FILTER_OPTIONS = ['待確認', '符合', '不符合', '可轉介'] as const;
 export type MatchFilter = (typeof MATCH_FILTER_OPTIONS)[number];
 export const RESUME_STAGE_OPTIONS = ['待聯繫', '已聯繫', '已安排面試', '錄取', '未錄取'] as const;
-import { apiRequest } from './client';
+import { apiDownload, apiRequest } from './client';
 
 /** 列表一列。解析不到的欄位為 null（畫面顯示「未解析」） */
 export interface ResumeListItem {
@@ -179,6 +179,15 @@ export function fetchJobOptions(): Promise<{ items: JobOption[] }> {
 export function fetchResumeList(params: ResumeListParams): Promise<ResumeListResponse> {
   const query = toSearchParams(params).toString();
   return apiRequest<ResumeListResponse>(`/resumes${query === '' ? '' : `?${query}`}`);
+}
+
+/**
+ * P03 匯出 Excel：依目前篩選、搜尋與排序匯出全部符合的履歷（不分頁，忽略 page）。
+ * 用人主管 403；筆數超過上限 400（EXPORT_TOO_LARGE），皆拋出 ApiError
+ */
+export function downloadResumeExcel(params: ResumeListParams): Promise<Blob> {
+  const query = toSearchParams({ ...params, page: undefined }).toString();
+  return apiDownload(`/resumes/export.xlsx${query === '' ? '' : `?${query}`}`, 'spreadsheetml');
 }
 
 /** P05 已封存列表；條件與 P03 相同。用人主管 403 */
