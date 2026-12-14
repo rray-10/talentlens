@@ -3,7 +3,7 @@
 // 暫時直接使用 antd Table：共用的 components/DataTable 目前不支援勾選欄。
 // 之後 DataTable 加上 rowSelection 時，可改回 DataTable（排序與分頁的串接邏輯與它相同）。
 import type { ReactNode } from 'react';
-import { Space, Table, Tag, Typography, type TableColumnsType, type TableProps } from 'antd';
+import { Space, Table, Tag, Tooltip, Typography, type TableColumnsType, type TableProps } from 'antd';
 import { Link } from 'react-router-dom';
 import { RESUME_SORT_FIELDS, type ResumeListItem, type ResumeSortField } from '../../api/resumes';
 import type { DataTablePagination, SortDirection } from '../../components/DataTable';
@@ -42,8 +42,20 @@ function orUnparsed(value: string | null): ReactNode {
   return value === null || value === '' ? <Unparsed /> : value;
 }
 
+// 姓名旁的標籤：解析失敗（與首頁卡片一致）；滑鼠移上去列出缺的必要欄位
 function NameCell({ item }: { item: ResumeListItem }) {
-  return <>{orUnparsed(item.name)}</>;
+  const tip =
+    item.missing_fields.length > 0 ? `必要欄位未解析：${item.missing_fields.join('、')}` : '信件標為解析失敗';
+  return (
+    <Space size={4} wrap>
+      {orUnparsed(item.name)}
+      {item.parse_failed ? (
+        <Tooltip title={tip}>
+          <Tag color="red">解析失敗</Tag>
+        </Tooltip>
+      ) : null}
+    </Space>
+  );
 }
 
 /** 流程狀態欄：已結案顯示紅色「結案」與灰色的結案原因；未結案有流程階段就顯示階段，尚未進入流程顯示「—」 */

@@ -48,6 +48,8 @@ export interface ResumeListItem {
   recruiter: string | null;
   parse_failed: boolean;
   needs_manual_fill: boolean;
+  /** 解析失敗時缺的必要欄位（與詳情頁相同）；其他情況為空陣列 */
+  missing_fields: string[];
   is_read: boolean;
   /** 只有 P05 已封存列表才有（ISO 8601）；P03 不回傳 */
   archived_at?: string | null;
@@ -399,8 +401,20 @@ export interface HistoryCheck {
   blacklist_hit: boolean;
 }
 
+/** 重新匯入時被保留、未覆蓋的值（人工修改過的欄位） */
+export interface ImportConflict {
+  field: string;
+  value: unknown;
+}
+
 export interface ResumeDetail {
   resume: ResumeDetailFields;
+  /** 可以人工編輯（人資、未結案） */
+  can_edit_fields: boolean;
+  /** 人工修改過的欄位（重新匯入不覆蓋） */
+  manual_fields: string[];
+  /** 重新匯入時被保留、等待人資決定是否覆蓋的值 */
+  import_conflicts: ImportConflict[];
   history_check: HistoryCheck;
   /** 待人工補填的欄位名稱（依實際內容判斷，空白即列入）；空陣列代表不需要補填 */
   missing_fields: string[];
@@ -537,4 +551,14 @@ export function addReferralContact(
 /** 轉介成立：只有求職者同意才能執行。建立目標職缺的新履歷，原履歷結案為「已轉介」 */
 export function convertReferral(resumeId: number, referralId: number): Promise<{ converted_resume_id: number }> {
   return apiRequest(`/resumes/${resumeId}/referrals/${referralId}/convert`, { method: 'POST' });
+}
+
+/** 人工編輯履歷欄位：一次儲存，只送出有變動的欄位。結案後 409、無權限 403 */
+export function saveResumeFields(resumeId: number, changes: Record<string, unknown>): Promise<{ changed: string[] }> {
+  return apiRequest(`/resumes/${resumeId}/fields`, { method: 'PATCH', body: { changes } });
+}
+
+/** 執意覆蓋：套用重新匯入時被保留的值 */
+export function applyImportConflict(resumeId: number, field: string): Promise<{ field: string; applied: boolean }> {
+  return apiRequest(`/resumes/${resumeId}/import-conflicts/${field}/apply`, { method: 'POST' });
 }
