@@ -1,4 +1,4 @@
-// 權限管理分頁：「帳號」「職缺與負責人」。表單有未儲存內容時切換分頁，先確認是否放棄。
+// 設定分頁：「權限設定」「職缺設定」「歷史紀錄」。表單有未儲存內容時切換分頁，先確認是否放棄。
 import { useState } from 'react';
 import { Tabs } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -17,7 +17,12 @@ export function AdminTabs({ dirty = false }: AdminTabsProps) {
 
   const accountsPath = getRoute('adminAccounts').path;
   const jobsPath = getRoute('adminJobs').path;
-  const activeKey = location.pathname.startsWith(jobsPath) ? jobsPath : accountsPath;
+  const historyPath = getRoute('adminHistory').path;
+  const activeKey = location.pathname.startsWith(jobsPath)
+    ? jobsPath
+    : location.pathname.startsWith(historyPath)
+      ? historyPath
+      : accountsPath;
 
   const handleChange = (key: string) => {
     if (key === activeKey) {
@@ -38,6 +43,7 @@ export function AdminTabs({ dirty = false }: AdminTabsProps) {
         items={[
           { key: accountsPath, label: '權限設定' },
           { key: jobsPath, label: '職缺設定' },
+          { key: historyPath, label: '歷史紀錄' },
         ]}
       />
       <ConfirmDialog

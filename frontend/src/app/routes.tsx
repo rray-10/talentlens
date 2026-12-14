@@ -6,6 +6,7 @@ import { RequireRole } from '../auth/RequireRole';
 import { useCurrentUser } from '../auth/useCurrentUser';
 import { AppLayout } from '../layout/AppLayout';
 import { AdminAccountsPage } from '../pages/admin/accounts';
+import { AdminHistoryPage } from '../pages/admin/history';
 import { AdminJobsPage } from '../pages/admin/jobs';
 import { DevParseLogPage } from '../pages/dev/parse-log'; // DEV-PARSE-LOG 開發用（上線前移除）
 import { ArchivedPage } from '../pages/archived';
@@ -80,6 +81,10 @@ export const router = createBrowserRouter([
       {
         path: getRoute('adminJobs').path,
         element: guarded('adminJobs', <AdminJobsPage />),
+      },
+      {
+        path: getRoute('adminHistory').path,
+        element: guarded('adminHistory', <AdminHistoryPage />),
       },
       {
         // 直接開啟的無權限頁

@@ -161,7 +161,7 @@ def clear(path: Path = DB_PATH, full: bool = False) -> Dict[str, Any]:
         for resume_id in all_ids:
             conn.execute("DELETE FROM resumes WHERE id = ?", (resume_id,))
         # 歷史比對的種子列（created_by 為 NULL）一併移除
-        conn.execute("DELETE FROM candidate_history WHERE created_by IS NULL")
+        conn.execute("DELETE FROM candidate_history WHERE imported_by IS NULL")
         conn.commit()
         for relative in attachment_paths:
             if relative.startswith(SEED_ATTACHMENT_PREFIX):
