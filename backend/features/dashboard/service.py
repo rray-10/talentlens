@@ -65,6 +65,30 @@ class Period:
         prev_end = self.start - timedelta(days=1)
         return Period(prev_end - timedelta(days=length - 1), prev_end)
 
+    @property
+    def days(self) -> int:
+        return (self.end - self.start).days + 1
+
+
+def _shift_years(d: date, years: int) -> date:
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:  # 2/29 → 2/28
+        return d.replace(year=d.year + years, day=28)
+
+
+def compare_period(period: Period, mode: str, custom_start: Optional[date]) -> Optional[Period]:
+    """對比期間：off＝不比較；lastYear＝去年同期；custom＝自訂起日，長度與本期相同。"""
+    if mode == "off":
+        return None
+    if mode == "lastYear":
+        return Period(_shift_years(period.start, -1), _shift_years(period.end, -1))
+    if mode == "custom":
+        if custom_start is None:
+            raise InvalidInput("自訂對比期間需要起日")
+        return Period(custom_start, custom_start + timedelta(days=period.days - 1))
+    raise InvalidInput("對比期間的設定不正確")
+
 
 def _scope(conn: sqlite3.Connection, user_id: int) -> tuple[str, tuple]:
     """回傳權限條件（後端強制套用，前端隱藏只是體驗）。"""
@@ -319,23 +343,68 @@ def visible_jobs(conn: sqlite3.Connection, user_id: int) -> list[dict]:
     return [{"id": r["id"], "title": r["title"]} for r in rows]
 
 
-def report(
+def by_source(
     conn: sqlite3.Connection,
     user_id: int,
     period: Period,
     job_ids: Optional[Sequence[int]] = None,
 ) -> dict:
-    """週報完整資料：畫面與 PDF 都用這一份。"""
-    prev = period.previous()
+    """履歷來源報表：每個來源的收到／符合／面試中／錄取人數與轉換率，另有總計。"""
+    scope, sp = _scope(conn, user_id)
+    jobs_sql, jp = _job_filter(job_ids)
+    cohort_where = f"{RECEIVED_BASE}{scope}{jobs_sql} AND r.received_at >= ? AND r.received_at < ?"
+    cohort_params = sp + jp + (period.lo, period.hi)
+    rows = conn.execute(
+        f"""SELECT COALESCE(r.source, '未填寫') AS source, COUNT(*) AS received,
+              SUM(r.match_result = '符合') AS matched,
+              SUM(EXISTS (SELECT 1 FROM status_history h
+                          WHERE h.resume_id = r.id AND h.event = '流程變更' AND h.new_value = '已安排面試'
+                            AND h.changed_at < ?)) AS interview,
+              SUM(EXISTS (SELECT 1 FROM status_history h
+                          WHERE h.resume_id = r.id AND h.event = '流程變更' AND h.new_value = '錄取'
+                            AND h.changed_at < ?)) AS hired
+            FROM resumes r
+            WHERE {cohort_where}
+            GROUP BY COALESCE(r.source, '未填寫')""",
+        (period.hi, period.hi) + cohort_params,
+    ).fetchall()
+    totals = {"received": 0, "matched": 0, "interview": 0, "hired": 0}
+    out = []
+    for r in rows:
+        counts = {
+            "received": r["received"],
+            "matched": r["matched"] or 0,
+            "interview": r["interview"] or 0,
+            "hired": r["hired"] or 0,
+        }
+        for key in totals:
+            totals[key] += counts[key]
+        out.append({"source": r["source"], **counts, "rates": _stage_rates(counts)})
+    out.sort(key=lambda row: -row["received"])
+    return {"total": {**totals, "rates": _stage_rates(totals)}, "by_source": out}
+
+
+def report(
+    conn: sqlite3.Connection,
+    user_id: int,
+    period: Period,
+    job_ids: Optional[Sequence[int]] = None,
+    compare_mode: str = "off",
+    compare_start: Optional[date] = None,
+) -> dict:
+    """週報完整資料：畫面與 PDF 都用這一份。對比期間關閉時，對比相關欄位為 None。"""
+    prev = compare_period(period, compare_mode, compare_start)
     return {
         "period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
-        "previous_period": {"start": prev.start.isoformat(), "end": prev.end.isoformat()},
+        "compare_mode": compare_mode,
+        "previous_period": None if prev is None else {"start": prev.start.isoformat(), "end": prev.end.isoformat()},
         "summary": _summary(conn, user_id, period, job_ids),
-        "previous_summary": _summary(conn, user_id, prev, job_ids),
+        "previous_summary": None if prev is None else _summary(conn, user_id, prev, job_ids),
         "close_reasons": _close_reasons(conn, user_id, period, job_ids),
         "status_counts": _status_counts(conn, user_id, period, job_ids),
         "funnel": funnel(conn, user_id, period, job_ids),
-        "previous_funnel": funnel(conn, user_id, prev, job_ids),
+        "previous_funnel": None if prev is None else funnel(conn, user_id, prev, job_ids),
+        "sources": by_source(conn, user_id, period, job_ids),
         # 資料時間：統計查詢當下的台北時間（各狀態人數為目前狀態，需標示）
         "generated_at": datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M"),
     }

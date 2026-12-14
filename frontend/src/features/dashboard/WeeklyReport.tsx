@@ -1,11 +1,12 @@
-// 週報統計：工具列（日期、職缺、清除、匯出 PDF）、四張摘要卡（與漏斗四階段一致）、
-// 置中漏斗、各職缺比較、結案原因與各狀態人數。區塊不另加外框，以標題與間距區隔。
+// 週報統計：工具列（起日、迄日、對比期間、職缺、匯出 PDF）、四張摘要卡、置中漏斗、履歷來源報表、
+// 各職缺比較、結案數與各狀態人數。對比期間與收件趨勢相同：關閉、去年同期、自訂起日（等長）。
 import { Button, Card, Col, Input, Row, Select, Skeleton, Space, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Info } from 'lucide-react';
+import type { CompareSpec } from './dashboardService';
 import { FunnelChart } from './FunnelChart';
 import { formatRate } from './period';
-import type { FunnelRow, FunnelTotal, JobOption, LabelCount, Period, WeeklyReport as Report } from './types';
+import type { FunnelRow, FunnelTotal, JobOption, LabelCount, Period, SourceRow, WeeklyReport as Report } from './types';
 
 export interface WeeklyReportProps {
   report: Report | undefined;
@@ -13,14 +14,22 @@ export interface WeeklyReportProps {
   period: Period;
   jobs: JobOption[];
   selectedJobIds: number[];
+  compare: CompareSpec;
   exporting: boolean;
   onPeriodChange: (period: Period) => void;
   onJobsChange: (jobIds: number[]) => void;
+  onCompareChange: (compare: CompareSpec) => void;
   onExport: () => void;
 }
 
-/** 摘要卡片與漏斗四階段一致 */
-const STAGE_CARDS: Array<{ key: keyof FunnelTotal & ('received' | 'matched' | 'interview' | 'hired'); label: string }> = [
+const COMPARE_OPTIONS = [
+  { label: '關閉', value: 'off' },
+  { label: '去年同期', value: 'lastYear' },
+  { label: '自訂起日', value: 'custom' },
+];
+
+/** 摘要卡與漏斗四階段一致 */
+const STAGE_CARDS: Array<{ key: 'received' | 'matched' | 'interview' | 'hired'; label: string }> = [
   { key: 'received', label: '收到履歷' },
   { key: 'matched', label: '符合' },
   { key: 'interview', label: '面試中' },
@@ -33,17 +42,12 @@ function diffText(current: number, previous: number): string {
   return d === 0 ? '±0' : d > 0 ? `+${d}` : `${d}`;
 }
 
-function SectionTitle({ title, note, info }: { title: string; note?: string; info?: string }) {
+function SectionTitle({ title, info }: { title: string; info?: string }) {
   return (
     <Space size={6} style={{ marginBottom: 12 }}>
       <Typography.Title level={3} style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
         {title}
       </Typography.Title>
-      {note !== undefined && (
-        <Typography.Text type="secondary" style={{ fontSize: 13, fontWeight: 400 }}>
-          {note}
-        </Typography.Text>
-      )}
       {info !== undefined && (
         <Tooltip title={info}>
           <Info size={16} aria-label={info} style={{ color: 'var(--tl-muted)' }} />
@@ -53,6 +57,23 @@ function SectionTitle({ title, note, info }: { title: string; note?: string; inf
   );
 }
 
+/** 率欄位標題：文字加說明提示，寫明分母 */
+function RateTitle({ label, note }: { label: string; note: string }) {
+  return (
+    <Tooltip title={`${label} = ${note}`}>
+      <span>
+        {label} <Info size={12} aria-label={`${label}計算方式：${note}`} style={{ verticalAlign: 'middle' }} />
+      </span>
+    </Tooltip>
+  );
+}
+
+const RATE_TITLES = {
+  matched: <RateTitle label="符合率" note="符合 ÷ 收到履歷" />,
+  interview: <RateTitle label="面試率" note="面試中 ÷ 符合" />,
+  hired: <RateTitle label="錄取率" note="已錄取 ÷ 面試中" />,
+};
+
 function LabelTable({ title, note, head, rows }: { title: string; note?: string; head: string; rows: LabelCount[] }) {
   const columns: ColumnsType<LabelCount> = [
     { title: head, dataIndex: 'label' },
@@ -60,7 +81,10 @@ function LabelTable({ title, note, head, rows }: { title: string; note?: string;
   ];
   return (
     <div>
-      <SectionTitle title={title} note={note} />
+      <Space size={6} style={{ marginBottom: 12 }}>
+        <Typography.Title level={3} style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{title}</Typography.Title>
+        {note !== undefined && <Typography.Text type="secondary" style={{ fontSize: 13, fontWeight: 400 }}>{note}</Typography.Text>}
+      </Space>
       <Table<LabelCount>
         className="tl-report-table"
         rowKey="label"
@@ -74,40 +98,67 @@ function LabelTable({ title, note, head, rows }: { title: string; note?: string;
   );
 }
 
-export function WeeklyReport(props: WeeklyReportProps) {
-  const { report, periodError, period, jobs, selectedJobIds, exporting, onPeriodChange, onJobsChange, onExport } = props;
+/** 履歷來源：每個來源的筆數（橫條）與轉換率；最上方為總計 */
+function SourceReportView({ total, rows }: { total: FunnelTotal; rows: SourceRow[] }) {
+  const max = Math.max(1, ...rows.map((r) => r.received));
+  const columns: ColumnsType<SourceRow> = [
+    { title: '來源', dataIndex: 'source', width: 160 },
+    {
+      title: '收到',
+      dataIndex: 'received',
+      width: 220,
+      align: 'left',
+      className: 'tl-num',
+      render: (value: number) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ minWidth: 40, textAlign: 'right' }}>{value}</span>
+          <div
+            aria-hidden="true"
+            style={{ height: 10, width: `${(value / max) * 100}%`, minWidth: value > 0 ? 4 : 0, borderRadius: 4, background: 'var(--tl-chart-line)' }}
+          />
+        </div>
+      ),
+    },
+    { title: '符合', dataIndex: 'matched', width: 80, align: 'right', className: 'tl-num' },
+    { title: '面試中', dataIndex: 'interview', width: 90, align: 'right', className: 'tl-num' },
+    { title: '已錄取', dataIndex: 'hired', width: 90, align: 'right', className: 'tl-num' },
+    { title: RATE_TITLES.matched, key: 'rm', width: 120, align: 'right', className: 'tl-num', render: (_, r) => formatRate(r.rates.matched) },
+    { title: RATE_TITLES.interview, key: 'ri', width: 120, align: 'right', className: 'tl-num', render: (_, r) => formatRate(r.rates.interview) },
+    { title: RATE_TITLES.hired, key: 'rh', width: 120, align: 'right', className: 'tl-num', render: (_, r) => formatRate(r.rates.hired) },
+  ];
+  const data: SourceRow[] = [
+    ...rows,
+    { source: '總計', ...total, received: total.received, matched: total.matched, interview: total.interview, hired: total.hired, rates: total.rates },
+  ];
+  return (
+    <Table<SourceRow>
+      className="tl-report-table"
+      rowKey="source"
+      size="small"
+      pagination={false}
+      columns={columns}
+      scroll={{ x: 'max-content' }}
+      rowClassName={(row) => (row.source === '總計' ? 'tl-total-row' : '')}
+      dataSource={data}
+      locale={{ emptyText: '期間內沒有資料' }}
+    />
+  );
+}
 
-  // 各職缺比較：率欄位標示分母（各率為「與前一階段」的比例，與漏斗百分比的分母不同）
+export function WeeklyReport(props: WeeklyReportProps) {
+  const { report, periodError, period, jobs, selectedJobIds, compare, exporting, onPeriodChange, onJobsChange, onCompareChange, onExport } = props;
+  const compareOn = report?.previous_period !== null && report?.previous_period !== undefined;
+
+  // 各職缺比較：率欄位標示分母
   const compareColumns: ColumnsType<FunnelRow> = [
     { title: '職缺', dataIndex: 'title', width: 220 },
     { title: '收到', dataIndex: 'received', width: 80, align: 'right', className: 'tl-num' },
-    { title: '符合', dataIndex: 'matched', width: 100, align: 'right', className: 'tl-num' },
+    { title: '符合', dataIndex: 'matched', width: 80, align: 'right', className: 'tl-num' },
     { title: '面試中', dataIndex: 'interview', width: 90, align: 'right', className: 'tl-num' },
     { title: '已錄取', dataIndex: 'hired', width: 90, align: 'right', className: 'tl-num' },
-    {
-      title: <RateTitle label="轉寄率" note="符合 ÷ 收到履歷" />,
-      key: 'r1',
-      width: 120,
-      align: 'right',
-      className: 'tl-num',
-      render: (_, row) => formatRate(row.rates.matched),
-    },
-    {
-      title: <RateTitle label="面試率" note="面試中 ÷ 符合" />,
-      key: 'r2',
-      width: 120,
-      align: 'right',
-      className: 'tl-num',
-      render: (_, row) => formatRate(row.rates.interview),
-    },
-    {
-      title: <RateTitle label="錄用率" note="已錄取 ÷ 面試中" />,
-      key: 'r3',
-      width: 120,
-      align: 'right',
-      className: 'tl-num',
-      render: (_, row) => formatRate(row.rates.hired),
-    },
+    { title: RATE_TITLES.matched, key: 'r1', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.matched) },
+    { title: RATE_TITLES.interview, key: 'r2', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.interview) },
+    { title: RATE_TITLES.hired, key: 'r3', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.hired) },
   ];
 
   const totalRow: FunnelRow[] = report
@@ -127,7 +178,7 @@ export function WeeklyReport(props: WeeklyReportProps) {
   return (
     <Card title="週報統計">
       <Space direction="vertical" size={24} style={{ width: '100%' }}>
-        {/* 工具列：高度與間距一致 */}
+        {/* 工具列：起日、迄日、對比期間、職缺、匯出 */}
         <Space wrap align="end" size={16}>
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>起日</Typography.Text>
@@ -136,6 +187,25 @@ export function WeeklyReport(props: WeeklyReportProps) {
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>迄日</Typography.Text>
             <Input type="date" value={period.end} onChange={(e) => onPeriodChange({ ...period, end: e.target.value })} />
+          </div>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>對比期間</Typography.Text>
+            <Space.Compact>
+              <Select
+                style={{ width: 130 }}
+                value={compare.mode}
+                options={COMPARE_OPTIONS}
+                onChange={(mode: 'off' | 'lastYear' | 'custom') => onCompareChange({ ...compare, mode })}
+              />
+              {compare.mode === 'custom' && (
+                <Input
+                  type="date"
+                  aria-label="對比起日"
+                  value={compare.start}
+                  onChange={(e) => e.target.value && onCompareChange({ ...compare, start: e.target.value })}
+                />
+              )}
+            </Space.Compact>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>職缺</Typography.Text>
@@ -169,21 +239,25 @@ export function WeeklyReport(props: WeeklyReportProps) {
         {report && !periodError && (
           <>
             <Typography.Text type="secondary" style={{ fontSize: 13, marginTop: -12 }}>
-              與上一期比較：{report.previous_period.start} ～ {report.previous_period.end}
+              {compareOn && report.previous_period
+                ? `對比期間：${report.previous_period.start} ～ ${report.previous_period.end}`
+                : '未設定對比期間'}
             </Typography.Text>
 
             <Row gutter={[16, 16]}>
               {STAGE_CARDS.map(({ key, label }) => {
                 const current = report.funnel.total[key];
-                const previous = report.previous_funnel.total[key];
+                const previous = report.previous_funnel?.total[key];
                 return (
                   <Col xs={12} xl={6} key={key}>
                     <Card size="small" styles={{ body: { padding: 16 } }}>
                       <Typography.Text type="secondary" style={{ fontSize: 14 }}>{label}</Typography.Text>
                       <div className="tl-num" style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.2 }}>{current}</div>
-                      <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                        上一期 <span className="tl-num">{previous}</span>（{diffText(current, previous)}）
-                      </Typography.Text>
+                      {previous !== undefined && (
+                        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                          對比 <span className="tl-num">{previous}</span>（{diffText(current, previous)}）
+                        </Typography.Text>
+                      )}
                     </Card>
                   </Col>
                 );
@@ -206,6 +280,11 @@ export function WeeklyReport(props: WeeklyReportProps) {
                   ))}
                 </Row>
               )}
+            </div>
+
+            <div>
+              <SectionTitle title="履歷來源" info="來源指履歷的進件管道（例如 104、111、小雞上工、內推、自行投遞）。率的算法與各職缺比較相同。" />
+              <SourceReportView total={report.sources.total} rows={report.sources.by_source} />
             </div>
 
             <div>
@@ -235,16 +314,5 @@ export function WeeklyReport(props: WeeklyReportProps) {
         )}
       </Space>
     </Card>
-  );
-}
-
-/** 率欄位標題：文字加說明提示，寫明分母 */
-function RateTitle({ label, note }: { label: string; note: string }) {
-  return (
-    <Tooltip title={`${label} = ${note}`}>
-      <span>
-        {label} <Info size={12} aria-label={`${label}計算方式：${note}`} style={{ verticalAlign: 'middle' }} />
-      </span>
-    </Tooltip>
   );
 }

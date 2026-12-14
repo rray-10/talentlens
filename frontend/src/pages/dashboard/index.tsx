@@ -9,7 +9,7 @@ import { StatCards } from '../../features/dashboard/StatCards';
 import { TrendChart, type TrendControls } from '../../features/dashboard/TrendChart';
 import { addDays, compareRangeFor, makeBuckets, mockCount, rangeForPreset, type Bucket } from '../../features/dashboard/trend';
 import { WeeklyReport } from '../../features/dashboard/WeeklyReport';
-import { downloadReportPdf, getCards, getJobs, getReport, getTrend } from '../../features/dashboard/dashboardService';
+import { downloadReportPdf, getCards, getJobs, getReport, getTrend, type CompareSpec } from '../../features/dashboard/dashboardService';
 import { lastWeekPeriod, taipeiToday, validatePeriod } from '../../features/dashboard/period';
 import type { Period } from '../../features/dashboard/types';
 
@@ -29,6 +29,7 @@ export function DashboardPage() {
   }));
   const [reportJobIds, setReportJobIds] = useState<number[]>([]);
   const [period, setPeriod] = useState<Period>(() => lastWeekPeriod(today));
+  const [weeklyCompare, setWeeklyCompare] = useState<CompareSpec>(() => ({ mode: 'off', start: addDays(today, -371) }));
   const periodError = validatePeriod(period);
 
   const jobsQuery = useQuery({ queryKey: ['dashboard', 'jobs'], queryFn: getJobs });
@@ -41,15 +42,15 @@ export function DashboardPage() {
     enabled: trendControls.preset === 'weeks4',
   });
   const reportQuery = useQuery({
-    queryKey: ['dashboard', 'report', period.start, period.end, reportJobIds],
-    queryFn: () => getReport(period, reportJobIds),
+    queryKey: ['dashboard', 'report', period.start, period.end, reportJobIds, weeklyCompare.mode, weeklyCompare.start],
+    queryFn: () => getReport(period, reportJobIds, weeklyCompare),
     enabled: periodError === null,
     placeholderData: keepPreviousData,
   });
 
   const { user } = useAuthContext();
   const exportMutation = useMutation({
-    mutationFn: () => downloadReportPdf(period, reportJobIds),
+    mutationFn: () => downloadReportPdf(period, reportJobIds, weeklyCompare),
     onSuccess: (blob) => {
       const compact = (iso: string) => iso.replace(/-/g, '');
       const url = URL.createObjectURL(blob);
@@ -119,6 +120,8 @@ export function DashboardPage() {
             period={period}
             jobs={jobsQuery.data ?? []}
             selectedJobIds={reportJobIds}
+            compare={weeklyCompare}
+            onCompareChange={setWeeklyCompare}
             exporting={exportMutation.isPending}
             onPeriodChange={setPeriod}
             onJobsChange={setReportJobIds}
