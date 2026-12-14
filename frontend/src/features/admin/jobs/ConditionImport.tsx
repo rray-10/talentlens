@@ -1,10 +1,10 @@
-// P07 Excel 匯入：選擇 Excel、預覽每一列的結果與錯誤；全部通過才能匯入（有錯誤列整批不匯入）。
+// P07 Excel 匯入：選完 Excel 直接跳出預覽彈窗，列出每一列的結果與錯誤；全部通過才能按「匯入」（有錯誤列整批不匯入）。
 // 同一個上傳，後端依標題列判斷是哪一種表（回應的 kind）：
 // - 職缺表（主管提供的徵才資料）：職缺、類型、用人量、部門、招募負責人、用人主管、必要條件、加分條件、開缺日、狀態；
 //   新增職缺與其條件；系統已有的職缺只更新有填的條件欄，空白不動（backend/features/jobs/job_import.py）
 // - 條件表：職缺、類型（必要／加分）、條件種類、條件內容；樣本見 docs/specs/職缺條件範本（虛構範例）.xlsx
 import { useState } from 'react';
-import { Alert, Button, Space, Table, Typography, message } from 'antd';
+import { Alert, Button, Modal, Space, Spin, Table, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiRequest, ApiError } from '../../../api/client';
@@ -101,37 +101,46 @@ function uploadForm(file: File): FormData {
 export function ConditionImport() {
   const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
-  const [inputKey, setInputKey] = useState(0); // 匯入完成後換 key，清空檔案欄位顯示的檔名
+  const [inputKey, setInputKey] = useState(0); // 換 key 清空檔案欄位，同一個檔案才能再選一次
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [error, setError] = useState<string | null>(null); // 讀檔失敗，顯示在卡片上
+  const [importError, setImportError] = useState<string | null>(null); // 匯入失敗，顯示在彈窗內
 
-  const reset = () => {
+  const close = () => {
+    setFile(null);
     setPreview(null);
-    setError(null);
+    setImportError(null);
+    setInputKey((k) => k + 1);
   };
 
-  const runPreview = async () => {
-    if (file === null) return;
-    setBusy(true);
+  // 選完檔案直接預覽，成功就打開預覽彈窗
+  const runPreview = async (selected: File) => {
+    setFile(selected);
+    setPreview(null);
     setError(null);
+    setImportError(null);
+    setPreviewing(true);
     try {
       const result = await apiRequest<PreviewResponse>('/admin/job-conditions/import?dry_run=true', {
         method: 'POST',
-        formData: uploadForm(file),
+        formData: uploadForm(selected),
       });
       setPreview(result);
     } catch (e) {
-      setPreview(null);
       setError(e instanceof ApiError ? e.message : '預覽失敗，請確認檔案格式');
+      setFile(null);
+      setInputKey((k) => k + 1);
     } finally {
-      setBusy(false);
+      setPreviewing(false);
     }
   };
 
   const runImport = async () => {
     if (file === null || preview === null) return;
-    setBusy(true);
+    setImporting(true);
+    setImportError(null);
     try {
       await apiRequest('/admin/job-conditions/import?dry_run=false', { method: 'POST', formData: uploadForm(file) });
       void message.success(
@@ -139,16 +148,14 @@ export function ConditionImport() {
           ? `已新增 ${preview.summary.valid} 個職缺、更新 ${preview.summary.updated} 個職缺的條件`
           : '職缺條件已匯入，待確認的履歷已重新判定',
       );
-      setFile(null);
-      setInputKey((k) => k + 1);
-      reset();
+      close();
       // 職缺列表（含條件數）、條件明細與履歷的判定結果都要重抓
       void queryClient.invalidateQueries({ queryKey: ['admin', 'jobs'] });
       void queryClient.invalidateQueries({ queryKey: ['resumes'] });
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : '匯入失敗');
+      setImportError(e instanceof ApiError ? e.message : '匯入失敗');
     } finally {
-      setBusy(false);
+      setImporting(false);
     }
   };
 
@@ -169,49 +176,68 @@ export function ConditionImport() {
           type="file"
           accept=".xlsx"
           aria-label="選擇職缺或職缺條件 Excel 檔"
+          disabled={previewing}
           onChange={(e) => {
-            setFile(e.target.files?.[0] ?? null);
-            reset();
+            const selected = e.target.files?.[0];
+            if (selected !== undefined) void runPreview(selected);
           }}
         />
-        <Button onClick={() => void runPreview()} disabled={file === null} loading={busy && preview === null}>
-          預覽
-        </Button>
-        <Button type="primary" onClick={() => void runImport()} disabled={!canImport} loading={busy && preview !== null}>
-          匯入
-        </Button>
+        {previewing ? (
+          <Space size={6}>
+            <Spin size="small" />
+            <Typography.Text type="secondary">讀取中…</Typography.Text>
+          </Space>
+        ) : null}
       </Space>
 
       {error !== null ? <Alert type="error" showIcon message={error} style={{ marginTop: 12 }} /> : null}
 
-      {preview !== null ? (
-        <div style={{ marginTop: 12 }}>
-          <Alert
-            type={preview.summary.errors > 0 ? 'warning' : writable(preview) > 0 ? 'success' : 'info'}
-            showIcon
-            message={summaryText(preview)}
-          />
-          {preview.kind === 'jobs' ? (
-            <Table<JobRow>
-              size="small"
-              style={{ marginTop: 8 }}
-              rowKey="row"
-              pagination={{ pageSize: 10, hideOnSinglePage: true }}
-              dataSource={preview.rows}
-              columns={JOB_COLUMNS}
+      <Modal
+        title={`匯入預覽：${file?.name ?? ''}`}
+        open={preview !== null}
+        onCancel={close}
+        width={1200}
+        maskClosable={false}
+        destroyOnHidden
+        footer={[
+          <Button key="cancel" onClick={close} disabled={importing}>
+            取消
+          </Button>,
+          <Button key="import" type="primary" onClick={() => void runImport()} disabled={!canImport} loading={importing}>
+            匯入
+          </Button>,
+        ]}
+      >
+        {preview !== null ? (
+          <>
+            <Alert
+              type={preview.summary.errors > 0 ? 'warning' : writable(preview) > 0 ? 'success' : 'info'}
+              showIcon
+              message={summaryText(preview)}
             />
-          ) : (
-            <Table<ConditionRow>
-              size="small"
-              style={{ marginTop: 8 }}
-              rowKey="row"
-              pagination={{ pageSize: 10, hideOnSinglePage: true }}
-              dataSource={preview.rows}
-              columns={CONDITION_COLUMNS}
-            />
-          )}
-        </div>
-      ) : null}
+            {importError !== null ? <Alert type="error" showIcon message={importError} style={{ marginTop: 8 }} /> : null}
+            {preview.kind === 'jobs' ? (
+              <Table<JobRow>
+                size="small"
+                style={{ marginTop: 8 }}
+                rowKey="row"
+                pagination={{ pageSize: 10, hideOnSinglePage: true }}
+                dataSource={preview.rows}
+                columns={JOB_COLUMNS}
+              />
+            ) : (
+              <Table<ConditionRow>
+                size="small"
+                style={{ marginTop: 8 }}
+                rowKey="row"
+                pagination={{ pageSize: 10, hideOnSinglePage: true }}
+                dataSource={preview.rows}
+                columns={CONDITION_COLUMNS}
+              />
+            )}
+          </>
+        ) : null}
+      </Modal>
     </div>
   );
 }
