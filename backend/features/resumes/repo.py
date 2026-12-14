@@ -220,7 +220,24 @@ def list_resumes(
     last_page = max(1, math.ceil(total / page_size))
     page = min(max(page, 1), last_page)
 
-    rows = conn.execute(
+    rows = _select_rows(
+        conn, where_sql, params, sort, order, limit=page_size, offset=(page - 1) * page_size
+    )
+    items = _to_items(conn, rows)
+    return ResumeListPage(items=items, total=total, page=page, page_size=page_size)
+
+
+def _select_rows(
+    conn: sqlite3.Connection,
+    where_sql: str,
+    params: list[object],
+    sort: str,
+    order: str,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> list[sqlite3.Row]:
+    return conn.execute(
         f"""
         SELECT v.id, v.received_at, v.name, v.job_id, v.job_title, v.source,
                v.school, v.major, v.degree, v.experience_range, v.origin,
@@ -231,11 +248,13 @@ def list_resumes(
         ORDER BY {_order_by(sort, order)}
         LIMIT ? OFFSET ?
         """,
-        [*params, page_size, (page - 1) * page_size],
+        [*params, limit, offset],
     ).fetchall()
 
+
+def _to_items(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict[str, object]]:
     summaries = condition_summaries(conn, [r["id"] for r in rows])
-    items = [
+    return [
         {
             "id": r["id"],
             "condition_summary": summaries.get(r["id"], ""),
@@ -260,7 +279,32 @@ def list_resumes(
         }
         for r in rows
     ]
-    return ResumeListPage(items=items, total=total, page=page, page_size=page_size)
+
+
+class ExportTooLargeError(ValueError):
+    def __init__(self, total: int, limit: int) -> None:
+        super().__init__(f"{total} > {limit}")
+        self.total = total
+        self.limit = limit
+
+
+def list_resumes_for_export(
+    conn: sqlite3.Connection,
+    user: CurrentUser,
+    filters: ResumeListFilters,
+    sort: str = DEFAULT_SORT,
+    order: str = DEFAULT_ORDER,
+    *,
+    limit: int,
+) -> list[dict[str, object]]:
+    """匯出 Excel：與 P03 列表相同的資料範圍、篩選與排序，但不分頁。超過 limit 筆時拋出 ExportTooLargeError。"""
+    where_sql, params = _where(user, filters)
+    total = conn.execute(
+        f"SELECT count(*) FROM v_resume_base v WHERE {where_sql}", params
+    ).fetchone()[0]
+    if total > limit:
+        raise ExportTooLargeError(total, limit)
+    return _to_items(conn, _select_rows(conn, where_sql, params, sort, order, limit=limit))
 
 
 def neighbor_ids(

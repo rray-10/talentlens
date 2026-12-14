@@ -8,10 +8,17 @@
 //   ForwardButton       P04 動作列「轉寄」           → 阿圭（US-10，轉寄與轉寄確認彈窗）
 //   ArchiveButton       P04 動作列「封存」           → 欣芮（US-12）
 //   RestoreButton       P04 已封存時的「還原」        → 欣芮（US-13）
+//   ExportExcelButton   P03 Page Header「匯出 Excel」 → wei
 import { useState } from 'react';
 import { Button, Modal, Tooltip, message } from 'antd';
 import { ApiError } from '../../api/client';
-import { archiveResume, batchArchiveResumes, restoreResume } from '../../api/resumes';
+import {
+  archiveResume,
+  batchArchiveResumes,
+  downloadResumeExcel,
+  restoreResume,
+  type ResumeListParams,
+} from '../../api/resumes';
 import { ReasonModal } from '../../components/ReasonModal';
 import { ImportEmailsModal } from '../importer/ImportEmailsModal';
 import { ARCHIVE_REASONS, type ArchiveReason } from '../../lib/constants';
@@ -46,7 +53,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 /**
- * 交給 wei 的功能預留按鈕（匯出 Excel、匯出所選、同步信件）。
+ * 交給 wei 的功能預留按鈕（匯出所選、同步信件）。
  * 灰色、hover 顯示「wei 開發中」，點擊只跳出同樣的提示；不是 disabled，所以提示才能觸發。
  * 接上功能時：替換這個元件的 onClick 與樣式即可，頁面不用改。
  */
@@ -61,6 +68,47 @@ export function WeiPendingButton({ label }: { label: string }) {
         {label}
       </Button>
     </Tooltip>
+  );
+}
+
+export interface ExportExcelButtonProps {
+  /** 列表目前的查詢條件（與網址同步）；page 會被忽略，匯出全部符合的筆數 */
+  params: ResumeListParams;
+  /** 目前沒有任何符合的履歷時停用 */
+  disabled?: boolean;
+}
+
+function exportFileName(now: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+  return `履歷_${stamp}.xlsx`;
+}
+
+/** 依目前篩選、搜尋與排序下載 Excel；後端控管權限、資料範圍與筆數上限 */
+export function ExportExcelButton({ params, disabled = false }: ExportExcelButtonProps) {
+  const [loading, setLoading] = useState(false);
+
+  const download = async () => {
+    setLoading(true);
+    try {
+      const blob = await downloadResumeExcel(params);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = exportFileName(new Date());
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      message.error(errorText(error, '匯出失敗，請稍後再試'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Button loading={loading} disabled={disabled} onClick={() => void download()}>
+      匯出 Excel
+    </Button>
   );
 }
 
