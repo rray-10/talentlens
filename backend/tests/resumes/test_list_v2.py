@@ -74,5 +74,5 @@ def test_dashboard_cards_count_only_open_resumes(conn, add_resume):
     add_resume(received_at=_days_ago(1), match_result="符合", stage="待聯繫")
     conn.commit()
     cards = client.get("/api/dashboard/cards", headers=as_user(ADMIN)).json()
-    assert cards["pending"] == 1
-    assert cards["waiting_result"] == 1
+    assert cards["matched_contact"] == 1  # 只有未結案的符合且待聯繫
+    assert cards["today_new"] == 0  # 三筆都是昨天收到
