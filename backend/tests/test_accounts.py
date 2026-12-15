@@ -282,41 +282,12 @@ def test_department_trigger_blocks_invalid_value_at_database_level(conn, make_us
         )
 
 
-def test_department_list_and_manager_lookup_permissions(client, make_user):
-    make_user("rec@example.com", role="recruiter")
+def test_department_list_is_readable_by_any_logged_in_user(client, make_user):
     make_user("mgr@example.com", role="manager", department="研發部")
-    make_user("admin@example.com", role="admin")
 
     login(client, "mgr@example.com")
     assert client.get("/api/lookup/departments").status_code == 200
-    assert client.get("/api/lookup/managers").status_code == 403
-
-    client.cookies.clear()
-    login(client, "rec@example.com")
-    managers = client.get("/api/lookup/managers").json()["items"]
-    assert [m["name"] for m in managers] == ["測試使用者"]
-    assert managers[0]["department"] == "研發部"
-
-
-def test_disabled_manager_disappears_from_forward_list(client, make_user, dept_id):
-    admin = _admin_client(client, make_user)
-    created = admin.post(
-        "/api/admin/accounts",
-        json={"name": "癸", "email": "n@example.com", "role": "manager", "department_id": dept_id("營運部")},
-    ).json()
-    make_user("rec@example.com", role="recruiter")
-
-    client.cookies.clear()
-    login(client, "rec@example.com")
-    assert any(m["id"] == created["user"]["id"] for m in client.get("/api/lookup/managers").json()["items"])
-
-    client.cookies.clear()
-    login(client, "admin@example.com")
-    client.post(f"/api/admin/accounts/{created['user']['id']}/disable")
-
-    client.cookies.clear()
-    login(client, "rec@example.com")
-    assert all(m["id"] != created["user"]["id"] for m in client.get("/api/lookup/managers").json()["items"])
+    assert client.get("/api/lookup/managers").status_code == 404  # 轉寄收件人清單已移除
 
 
 def test_manager_who_is_hiring_manager_cannot_be_disabled(client, make_user, conn):

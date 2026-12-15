@@ -66,16 +66,6 @@ def list_departments(conn: sqlite3.Connection) -> list:
     return [{"id": row["id"], "name": row["name"]} for row in rows]
 
 
-def list_active_managers(conn: sqlite3.Connection) -> list:
-    """用人主管（啟用中）；給轉寄收件人勾選清單用。停用的主管不會出現。"""
-    rows = conn.execute(
-        "SELECT u.id, u.name, d.name AS department FROM users u "
-        "LEFT JOIN departments d ON d.id = u.department_id "
-        "WHERE u.role = 'manager' AND u.is_active = 1 ORDER BY d.name, u.name"
-    ).fetchall()
-    return [{"id": row["id"], "name": row["name"], "department": row["department"]} for row in rows]
-
-
 def _public(row: sqlite3.Row) -> Dict[str, Any]:
     locked_until = row["locked_until"]
     is_locked = locked_until is not None and clock.parse(locked_until) > clock.now()
