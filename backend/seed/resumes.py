@@ -210,7 +210,8 @@ def add_resumes(
         job_id = None if parse_failed or rng.random() < 0.08 else rng.choice(jobs)["id"]
         school, major = rng.choice(SCHOOLS)
         exp_min, exp_range = rng.choice(EXPERIENCE)
-        name = None if parse_failed else rng.choice(SURNAMES) + rng.choice(GIVEN)
+        # 解析失敗指履歷內容讀不出來（附件、正文欄位），信件主旨與寄件人仍有姓名與信箱，所以姓名不留空
+        name = rng.choice(SURNAMES) + rng.choice(GIVEN)
         row = {
             "job_id": job_id,
             "origin": "應徵",
