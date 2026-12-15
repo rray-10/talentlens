@@ -5,12 +5,23 @@ __pycache__/
 
 # Node
 node_modules/
+frontend/dist/
 
 # 資料（不上傳）
-data/app.db
+data/*.db
+data/*.db.*
 data/emails/*
 !data/emails/.gitkeep
+# 同步信件用的本機資料夾信箱（真實信件，不上傳）
+data/mailbox/*
+!data/mailbox/.gitkeep
+data/.mailbox_sync.lock
 
 # 環境變數
 .env
 
+# AI prompt（只留本機，不進版控）
+docs/PROMPT_SKELETON.md
+
+# 職缺說明與內部訪談資料（不進版控）
+data/job-description/

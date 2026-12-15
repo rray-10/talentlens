@@ -1,0 +1,256 @@
+/* 全域樣式：只放 antd token 表達不了的部分。顏色一律使用 theme.ts 提供的 --tl-* 變數（隨深淺模式切換）。 */
+body {
+  margin: 0;
+  background: var(--tl-background);
+  color: var(--tl-text);
+  font-family: var(--tl-font);
+}
+
+/* 版面 */
+.tl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--tl-line);
+}
+
+.tl-brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.tl-brand-link {
+  display: block;
+  border-radius: 8px;
+}
+
+.tl-brand-link:focus-visible {
+  outline: 2px solid var(--tl-action);
+  outline-offset: 4px;
+}
+
+.tl-brand-subtitle {
+  padding-left: 16px;
+  border-left: 1px solid var(--tl-line);
+  color: var(--tl-muted);
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.tl-sider {
+  padding-top: 20px;
+  border-right: 1px solid var(--tl-line);
+}
+
+.tl-sider .ant-menu-item {
+  font-weight: 600;
+}
+
+.tl-sider .ant-menu-item-selected {
+  box-shadow: inset 3px 0 var(--tl-action);
+}
+
+.tl-page-title.ant-typography {
+  margin: 0;
+  letter-spacing: -0.035em;
+}
+
+.ant-tag {
+  border-radius: 20px;
+  font-weight: 700;
+}
+
+/* 首頁 KPI 卡片：左 Icon、中標題與數字、右 Chevron；整張可點擊 */
+.tl-kpi {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 120px;
+  padding: 20px;
+  text-align: left;
+  font: inherit;
+  color: var(--tl-text);
+  background: var(--tl-kpi);
+  border: 1px solid var(--tl-line);
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgb(8 26 56 / 4%);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.tl-kpi:hover {
+  border-color: var(--tl-action);
+  background: var(--tl-kpi-hover);
+}
+
+.tl-kpi:active {
+  background: var(--tl-kpi-hover);
+  transform: translateY(1px);
+}
+
+.tl-kpi:focus-visible {
+  outline: 2px solid var(--tl-action);
+  outline-offset: 3px;
+}
+
+.tl-kpi-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--tl-kpi-icon-text);
+  background: var(--tl-kpi-icon);
+  border-radius: 8px;
+}
+
+.tl-kpi-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tl-kpi-label {
+  color: var(--tl-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tl-kpi-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-kpi--alert .tl-kpi-icon {
+  color: var(--tl-error);
+  background: color-mix(in srgb, var(--tl-error) 16%, var(--tl-surface));
+}
+
+.tl-kpi--alert .tl-kpi-value {
+  color: var(--tl-error);
+}
+
+.tl-kpi-chevron {
+  color: var(--tl-muted);
+}
+
+/* 數字等寬，數量與百分比對齊 */
+.tl-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* 週報表格：列高、隔行底色、總計列分隔線 */
+.tl-report-table .ant-table-tbody > tr > td {
+  height: 42px;
+  padding-block: 8px;
+}
+
+.tl-report-table .ant-table-tbody > tr:nth-child(even) > td {
+  background: var(--tl-table-stripe);
+}
+
+.tl-report-table .tl-total-row > td {
+  font-weight: 700;
+  border-top: 1px solid var(--tl-line);
+}
+
+/* 側欄收合按鈕：與導覽同色，不再是深色整條 */
+.tl-sider .ant-layout-sider-trigger {
+  background: transparent;
+  color: var(--tl-muted);
+  border-top: 1px solid var(--tl-line);
+}
+
+/* 登入頁 */
+.tl-login {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100vh;
+}
+
+.tl-login-brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 32px;
+  padding: clamp(40px, 8vw, 110px);
+  color: var(--tl-brand-text);
+  background: var(--tl-brand-bg) url('../assets/brand/login-graphic.svg') no-repeat center bottom / cover;
+}
+
+.tl-login-brand h1 {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.5;
+}
+
+.tl-login-main {
+  color: var(--tl-text);
+  background: var(--tl-background);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+}
+
+.tl-login-form {
+  width: 100%;
+  max-width: 410px;
+  padding: 32px;
+  background: var(--tl-surface);
+  border: 1px solid var(--tl-line);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(8 26 56 / 6%);
+}
+
+/* 版面的響應式設定：筆電（1280 起）與桌機（1920 起）。低於 1024 不支援。 */
+.tl-content {
+  padding: 24px;
+}
+
+@media (min-width: 1440px) {
+  .tl-content {
+    padding: 32px;
+  }
+}
+
+@media (min-width: 1920px) {
+  .tl-content {
+    padding: 40px 56px;
+  }
+}
+
+/* 寬度不足時隱藏品牌副標題，保留登出與使用者資訊 */
+@media (max-width: 1279px) {
+  .tl-brand-subtitle {
+    display: none;
+  }
+}
+
+/* 登入頁：窄螢幕時品牌區塊收起，表單置中 */
+@media (max-width: 1023px) {
+  .tl-login {
+    grid-template-columns: 1fr;
+  }
+
+  .tl-login-brand {
+    display: none;
+  }
+}
+
+/* 側欄頂部的漢堡按鈕：展開或收合側邊選單。與選單項目同寬同左緣（itemMarginInline 14px） */
+.tl-menu-toggle.ant-btn {
+  width: 44px;
+  height: 44px;
+  margin: 0 14px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tl-muted);
+}
