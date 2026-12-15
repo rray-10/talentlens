@@ -23,3 +23,5 @@ data/.mailbox_sync.lock
 # AI prompt（只留本機，不進版控）
 docs/PROMPT_SKELETON.md
 
+# 本機示範容器的資料夾（含資料庫，不進版控）
+demo-data/

@@ -143,15 +143,36 @@ CRON_TZ=Asia/Taipei
 
 ### 地端（公司版）
 
+先建立資料夾並設定權限（資料庫含個資，只有執行的帳號可讀寫）。路徑依作業系統不同：
+
+| 系統 | 資料夾 | 注意 |
+|---|---|---|
+| Mac（Docker Desktop） | `$HOME/talentlens-data` | Docker Desktop 只會分享家目錄底下的資料夾，`/srv/...` 會被拒絕（mounts denied） |
+| Linux 伺服器 | `/srv/talentlens/data` | 直接在主機上建立 |
+
+**Mac**（本機測試，埠號用 8100，因為 8000 常被開發伺服器占用）：
+
 ```bash
+mkdir -p "$HOME/talentlens-data" && chmod 700 "$HOME/talentlens-data"
 docker build -t talentlens .
-docker run -p 8000:8000 -e TL_COOKIE_SECURE=1 -v "<資料夾>:/app/data" talentlens
+docker run -d -p 8100:8000 -e TL_COOKIE_SECURE=0 -v "$HOME/talentlens-data:/app/data" talentlens
 ```
 
-第一個管理員由伺服器本機建立（密碼隨機、只顯示一次）：
+**Linux**（正式環境，前面要有 HTTPS 反向代理）：
 
 ```bash
-.venv/bin/python -m backend.features.accounts.seed --name 管理員 --email 信箱
+sudo mkdir -p /srv/talentlens/data && sudo chmod 700 /srv/talentlens/data
+docker build -t talentlens .
+docker run -d -p 8000:8000 -e TL_COOKIE_SECURE=1 -v /srv/talentlens/data:/app/data talentlens
+```
+
+第一個管理員用同一個映像的 CLI 建立（密碼隨機、只顯示一次）。把資料夾路徑換成上面對應的那一個：
+
+```bash
+# Mac
+docker run --rm -v "$HOME/talentlens-data:/app/data" talentlens python -m backend.features.accounts.seed --name 管理員 --email 信箱
+# Linux
+docker run --rm -v /srv/talentlens/data:/app/data talentlens python -m backend.features.accounts.seed --name 管理員 --email 信箱
 ```
 
 其他人員登入後由管理員在「權限管理 → 帳號」新增。
