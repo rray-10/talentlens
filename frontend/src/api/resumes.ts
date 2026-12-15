@@ -1,5 +1,5 @@
 // 履歷 API 的請求函式與型別（P03 履歷列表、P04 履歷詳情）
-import type { ArchiveReason, ResumeStatus, SourceChannel } from '../lib/constants';
+import type { ArchiveReason, SourceChannel } from '../lib/constants';
 
 export interface StageEntry {
   stage: ResumeStage;
@@ -119,37 +119,6 @@ export function toSearchParams(params: ResumeListParams): URLSearchParams {
   return search;
 }
 
-export interface StatusChangeResponse {
-  id: number;
-  status: ResumeStatus;
-  /** 變更後手動可選的下一個狀態 */
-  next_statuses: ResumeStatus[];
-}
-
-/** HR 手動變更狀態（P04）。不合法 400、已封存 409、無權限 403，皆拋出 ApiError */
-export function changeResumeStatus(id: number, status: ResumeStatus): Promise<StatusChangeResponse> {
-  return apiRequest<StatusChangeResponse>(`/resumes/${id}/status`, {
-    method: 'PATCH',
-    body: { status },
-  });
-}
-
-export interface BatchStatusResponse {
-  succeeded: number[];
-  failed: { id: number; code: string; message: string }[];
-}
-
-/** 批次變更狀態（P03）。部分失敗不拋錯，失敗的筆數與原因在 failed */
-export function batchChangeResumeStatus(
-  ids: number[],
-  status: ResumeStatus,
-): Promise<BatchStatusResponse> {
-  return apiRequest<BatchStatusResponse>('/resumes/batch-status', {
-    method: 'POST',
-    body: { ids, status },
-  });
-}
-
 /** 封存（P04）。原因必填；已封存 409、無權限 403，皆拋出 ApiError */
 export function archiveResume(id: number, reason: ArchiveReason): Promise<{ id: number; archived: boolean }> {
   return apiRequest(`/resumes/${id}/archive`, { method: 'POST', body: { reason } });
@@ -158,6 +127,11 @@ export function archiveResume(id: number, reason: ArchiveReason): Promise<{ id: 
 /** 還原（P04、P05）。狀態回到封存前；未封存 409 */
 export function restoreResume(id: number): Promise<{ id: number; archived: boolean }> {
   return apiRequest(`/resumes/${id}/restore`, { method: 'POST' });
+}
+
+export interface BatchStatusResponse {
+  succeeded: number[];
+  failed: { id: number; code: string; message: string }[];
 }
 
 /** 批次封存（P03）。部分失敗不拋錯，失敗的筆數與原因在 failed */
@@ -367,14 +341,6 @@ export interface ReferredFrom {
   job_title: string | null;
   match_result: MatchResult | null;
   close_reason: string | null;
-}
-
-export interface ForwardEntry {
-  sent_at: string;
-  recipient: string;
-  result: '成功' | '失敗';
-  error_message: string | null;
-  sender: string;
 }
 
 export interface ResumeNote {

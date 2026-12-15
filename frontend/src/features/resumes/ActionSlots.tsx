@@ -5,7 +5,6 @@
 //
 //   ImportEmailsButton  P03 Page Header「匯入信件」   → Aiden（US-17，彈窗在 features/importer/）
 //   BatchArchiveButton  P03 批次操作列「批次封存」    → 欣芮（US-12，封存原因彈窗）
-//   ForwardButton       P04 動作列「轉寄」           → 阿圭（US-10，轉寄與轉寄確認彈窗）
 //   ArchiveButton       P04 動作列「封存」           → 欣芮（US-12）
 //   RestoreButton       P04 已封存時的「還原」        → 欣芮（US-13）
 //   ExportExcelButton   P03 Page Header「匯出 Excel」 → wei
@@ -24,24 +23,6 @@ import { ReasonModal } from '../../components/ReasonModal';
 import { syncMailbox, type SyncResult } from '../../api/imports';
 import { ImportEmailsModal, ImportResultView } from '../importer/ImportEmailsModal';
 import { ARCHIVE_REASONS, type ArchiveReason } from '../../lib/constants';
-
-function Placeholder({
-  label,
-  owner,
-  primary = false,
-}: {
-  label: string;
-  owner: string;
-  primary?: boolean;
-}) {
-  return (
-    <Tooltip title={`${owner}開發中`}>
-      <Button type={primary ? 'primary' : 'default'} disabled>
-        {label}
-      </Button>
-    </Tooltip>
-  );
-}
 
 const ARCHIVE_REASON_OPTIONS = ARCHIVE_REASONS.map((reason) => ({ value: reason, label: reason }));
 
@@ -251,16 +232,6 @@ export function BatchArchiveButton({ resumeIds, onDone }: BatchArchiveButtonProp
       />
     </>
   );
-}
-
-export interface ForwardButtonProps {
-  resumeId: number;
-  /** 轉寄成功後呼叫，P04 會重新載入摘要、狀態與轉寄紀錄 */
-  onDone: () => void;
-}
-
-export function ForwardButton(_props: ForwardButtonProps) {
-  return <Placeholder label="轉寄" owner="阿圭" primary />;
 }
 
 export interface ArchiveButtonProps {
