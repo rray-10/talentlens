@@ -24,7 +24,7 @@ SEED_ATTACHMENT_PREFIX = "emails/dev-attachments/"
 BUSINESS_TABLES = [
     "attachments", "resume_deliveries", "status_history", "notes", "resume_skills", "resume_languages",
     "work_experiences", "resume_match_results", "resume_reminders", "resume_manual_fields",
-    "resume_field_edits", "resume_import_conflicts", "referral_contacts", "referrals", "forwards",
+    "resume_field_edits", "resume_import_conflicts", "referral_contacts", "referrals",
     "pending_followups", "processed_messages", "dev_parse_runs", "email_raw_fields", "emails", "resumes",
     "job_conditions", "job_condition_batches", "job_aliases", "jobs", "candidate_history",
 ]
