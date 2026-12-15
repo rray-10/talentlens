@@ -11,13 +11,6 @@ export interface Recruiter {
   name: string;
 }
 
-/** 啟用中的用人主管；給轉寄收件人勾選清單用（阿圭）。停用的主管不會出現。 */
-export interface ManagerOption {
-  id: number;
-  name: string;
-  department: string | null;
-}
-
 export const lookupApi = {
   departments(): Promise<{ items: Department[] }> {
     return apiRequest<{ items: Department[] }>('/lookup/departments');
@@ -28,7 +21,4 @@ export const lookupApi = {
     return apiRequest<{ items: Recruiter[] }>('/lookup/recruiters');
   },
 
-  managers(): Promise<{ items: ManagerOption[] }> {
-    return apiRequest<{ items: ManagerOption[] }>('/lookup/managers');
-  },
 };

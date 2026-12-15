@@ -31,17 +31,6 @@ def _seed(conn, make_user):
     r1 = conn.execute("INSERT INTO resumes (job_id, received_at) VALUES (?, ?)", (job_a, "2026-12-01 09:00:00")).lastrowid
     r2 = conn.execute("INSERT INTO resumes (job_id, received_at) VALUES (?, ?)", (job_b, "2026-12-01 10:00:00")).lastrowid
     r3 = conn.execute("INSERT INTO resumes (job_id, received_at) VALUES (NULL, ?)", ("2026-12-01 11:00:00",)).lastrowid
-    # 成功轉寄給 manager 的只有 r1；失敗的 r2 不可見
-    conn.execute(
-        "INSERT INTO forwards (batch_id, resume_id, sender_id, recipient_id, subject, result) "
-        "VALUES ('b1', ?, ?, ?, '推薦', '成功')",
-        (r1, rec_a, manager),
-    )
-    conn.execute(
-        "INSERT INTO forwards (batch_id, resume_id, sender_id, recipient_id, subject, result, error_message) "
-        "VALUES ('b2', ?, ?, ?, '推薦', '失敗', '寄送失敗')",
-        (r2, rec_b, manager),
-    )
     conn.commit()
     return {
         "admin": admin, "rec_a": rec_a, "rec_b": rec_b, "manager": manager,

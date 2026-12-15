@@ -100,4 +100,3 @@ class RouteTests(unittest.TestCase):
         self.as_user(2)
         self.assertEqual(self.client.get("/api/dashboard/jobs").json(), [{"id": 1, "title": "後端工程師"}])
 
-    # ---- 轉寄 ----
