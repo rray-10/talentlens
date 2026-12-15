@@ -25,7 +25,7 @@ SKILLS = ["Java", "Spring Boot", "MySQL", "React", "TypeScript", "Figma", "Pytho
 CITIES = ["台北市", "新北市", "桃園市", "台中市", "高雄市"]
 COMPANIES = ["○○科技", "△△資訊", "□□數位", "◇◇網路", "☆☆系統"]
 TITLES = ["後端工程師", "前端工程師", "UI 設計師", "軟體工程師", "資深工程師"]
-NOTES = ["技術背景符合，建議轉寄主管評估", "電話聯絡未接，明天再撥", "與前一筆為同一人，從其他平台再投一次", "期望待遇偏高，需再確認"]
+NOTES = ["技術背景符合，建議請主管評估", "電話聯絡未接，明天再撥", "與前一筆為同一人，從其他平台再投一次", "期望待遇偏高，需再確認"]
 # 開發用附件放在 data/emails/ 底下（已在 .gitignore 排除，不會進版控）
 ATTACHMENT_DIR = "emails/dev-attachments"
 
@@ -210,7 +210,8 @@ def add_resumes(
         job_id = None if parse_failed or rng.random() < 0.08 else rng.choice(jobs)["id"]
         school, major = rng.choice(SCHOOLS)
         exp_min, exp_range = rng.choice(EXPERIENCE)
-        name = None if parse_failed else rng.choice(SURNAMES) + rng.choice(GIVEN)
+        # 解析失敗指履歷內容讀不出來（附件、正文欄位），信件主旨與寄件人仍有姓名與信箱，所以姓名不留空
+        name = rng.choice(SURNAMES) + rng.choice(GIVEN)
         row = {
             "job_id": job_id,
             "origin": "應徵",
@@ -223,7 +224,7 @@ def add_resumes(
             "source": source,
             "referrer": f"{rng.choice(SURNAMES)}{rng.choice(GIVEN)}（{rng.choice(['研發部', '營運部'])}）" if source == "內推" else None,
             "name": name,
-            "email": None if parse_failed else f"dev{i + 1}@example.com",
+            "email": f"dev{i + 1}@example.com",  # 解析失敗也保留寄件人信箱（真實信件一定有寄件人）
             "school": None if parse_failed else school,
             "major": None if parse_failed else major,
             "degree": None if parse_failed else rng.choice(DEGREES),
