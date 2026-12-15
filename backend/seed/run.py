@@ -8,8 +8,10 @@ from typing import Any, Dict, List, Optional
 
 from backend.core.errors import ApiError
 from backend import db
+from backend.core.security import hash_password
 from backend.db import DB_PATH, get_conn, init_db
 from backend.features.accounts import service as accounts
+from backend.features.demo.config import DEMO_PASSWORD, is_demo_email
 from backend.features.jobs import service as jobs
 from backend.seed.dataset import JOBS, PEOPLE, RECRUITER_EMAIL, SEED_VERSION
 from backend.seed.resumes import add_resumes
@@ -17,6 +19,57 @@ from backend.seed.resumes import add_resumes
 # 種子履歷的信件 message_id 以 <dev- 開頭，用來辨識種子履歷（清除時只刪這些）
 SEED_MESSAGE_PATTERN = "<dev-%"
 SEED_ATTACHMENT_PREFIX = "emails/dev-attachments/"
+
+# 履歷、歷史、職缺相關資料表（子表在前）。帳號、部門、存取紀錄、session 不在此列。
+BUSINESS_TABLES = [
+    "attachments", "resume_deliveries", "status_history", "notes", "resume_skills", "resume_languages",
+    "work_experiences", "resume_match_results", "resume_reminders", "resume_manual_fields",
+    "resume_field_edits", "resume_import_conflicts", "referral_contacts", "referrals", "forwards",
+    "pending_followups", "processed_messages", "dev_parse_runs", "email_raw_fields", "emails", "resumes",
+    "job_conditions", "job_condition_batches", "job_aliases", "jobs", "candidate_history",
+]
+
+
+def wipe_business_data(path: Path = DB_PATH) -> Dict[str, int]:
+    """清空履歷、歷史、職缺資料（保留帳號、部門、存取紀錄）。回傳各表原本的列數。
+    種子附件檔案會一併刪除；非種子路徑的檔案不動。"""
+    conn = get_conn(path)
+    try:
+        before = {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in BUSINESS_TABLES}
+        paths = [r[0] for r in conn.execute("SELECT file_path FROM attachments").fetchall()]
+        conn.execute("PRAGMA foreign_keys = OFF")  # 必須在交易之外關閉
+        try:
+            conn.execute("BEGIN")
+            for table in BUSINESS_TABLES:
+                conn.execute(f'DELETE FROM "{table}"')
+            violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                conn.execute("ROLLBACK")
+                raise RuntimeError("清空資料後外鍵不一致，已還原")
+            conn.commit()
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+    finally:
+        conn.close()
+    for relative in paths:
+        if relative.startswith(SEED_ATTACHMENT_PREFIX):
+            target = db.ROOT / "data" / relative
+            if target.exists():
+                target.unlink()
+    return before
+
+
+def reset_demo_data(path: Path = DB_PATH) -> Dict[str, Any]:
+    """示範版每日重置：清空後重新寫入種子資料。回傳種子版本與寫入後的履歷、歷史筆數。"""
+    wipe_business_data(path)
+    report = load(path)
+    conn = get_conn(path)
+    try:
+        resumes = conn.execute("SELECT COUNT(*) FROM resumes").fetchone()[0]
+        history = conn.execute("SELECT COUNT(*) FROM candidate_history").fetchone()[0]
+    finally:
+        conn.close()
+    return {"version": report["version"], "resumes": resumes, "history": history}
 
 
 def _dept_id(conn, name: str) -> int:
@@ -43,16 +96,30 @@ def load(path: Path = DB_PATH, resumes: int = 200, history: int = 300) -> Dict[s
             dept_id: Optional[int] = _dept_id(conn, person["department"]) if person["department"] else None
             row = conn.execute("SELECT id, role, is_active FROM users WHERE email = ?", (person["email"],)).fetchone()
             label = f"帳號：{person['email']}"
+            demo_account = is_demo_email(person["email"])
             if row is None:
                 result = accounts.create_account(conn, None, person["name"], person["email"], person["role"], dept_id)
-                report["issued"].append((person["role"], person["email"], result["initial_password"]))
+                if demo_account:
+                    # 示範帳號用固定密碼（見 features/demo/config.py），不發隨機密碼
+                    conn.execute(
+                        "UPDATE users SET password_hash = ? WHERE id = ?",
+                        (hash_password(DEMO_PASSWORD), result["user"]["id"]),
+                    )
+                else:
+                    report["issued"].append((person["role"], person["email"], result["initial_password"]))
                 report["created"].append(label)
             else:
                 if row["role"] != person["role"]:
                     raise ValueError(f"{person['email']} 已存在，但角色是 {row['role']}，與種子資料不同")
                 if row["is_active"] == 0:
                     conn.execute("UPDATE users SET is_active = 1 WHERE id = ?", (row["id"],))
-                    conn.commit()
+                if demo_account:
+                    # 每次載入都把示範帳號密碼還原成固定值（即使被改過也會還原）
+                    conn.execute(
+                        "UPDATE users SET password_hash = ? WHERE id = ?",
+                        (hash_password(DEMO_PASSWORD), row["id"]),
+                    )
+                conn.commit()
                 report["existing"].append(label)
 
         recruiter_id = _user_id(conn, RECRUITER_EMAIL)

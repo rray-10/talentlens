@@ -8,6 +8,7 @@ from backend.core import clock
 from backend.core.access_log import log_access
 from backend.core.errors import ApiError
 from backend.core.security import generate_password, hash_password
+from backend.features.demo.guard import ensure_account_editable
 
 ROLES = ("admin", "recruiter", "manager")
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -156,6 +157,7 @@ def create_account(
 
 def update_account(conn: sqlite3.Connection, actor_id: int, user_id: int, changes: Dict[str, Any]) -> Dict[str, Any]:
     row = _get_row(conn, user_id)
+    ensure_account_editable(row["email"])
 
     name = _clean_text(changes["name"], "姓名", MAX_NAME) if "name" in changes else row["name"]
     email = normalize_email(changes["email"]) if "email" in changes else row["email"]
@@ -183,6 +185,7 @@ def update_account(conn: sqlite3.Connection, actor_id: int, user_id: int, change
 
 def set_active(conn: sqlite3.Connection, actor_id: int, user_id: int, active: bool) -> Dict[str, Any]:
     row = _get_row(conn, user_id)
+    ensure_account_editable(row["email"])
     if not active:
         if user_id == actor_id:
             raise ApiError(409, "CANNOT_DISABLE_SELF", "不能停用自己的帳號")
@@ -197,7 +200,7 @@ def set_active(conn: sqlite3.Connection, actor_id: int, user_id: int, active: bo
 
 
 def reset_password(conn: sqlite3.Connection, actor_id: Optional[int], user_id: int) -> Dict[str, Any]:
-    _get_row(conn, user_id)
+    ensure_account_editable(_get_row(conn, user_id)["email"])
     password = generate_password()
     # 改密碼時觸發器會撤銷該帳號所有 Session；同時解除鎖定
     conn.execute(

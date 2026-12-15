@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from backend.features.demo.guard import forbid_in_demo
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -205,7 +206,7 @@ def list_archived(
     }
 
 
-@router.get("/export.xlsx")
+@router.get("/export.xlsx", dependencies=[Depends(forbid_in_demo)])
 def export_resumes(
     request: Request,
     user: Annotated[CurrentUser, Depends(get_current_user)],

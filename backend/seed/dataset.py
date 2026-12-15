@@ -1,30 +1,30 @@
 # 開發用種子資料，版本 v1。所有人執行相同版本，資料才會一致。
 # 來源：職缺說明（J01–J07）、規格書的組織與職缺截圖。
 # 待確認：客服系統導入顧問的部門（目前放業務部）、業務部與行政部主管為示意帳號。
-# 信箱一律使用 example.com，姓名為虛構，不含真實個資。
-SEED_VERSION = "v3"
+# 示範帳號一律使用 @demo.local（示範模式下固定密碼且鎖定，見 features/demo/config.py）；履歷信箱使用 example.com。姓名為虛構，不含真實個資。
+SEED_VERSION = "v4"
 
 PEOPLE = [
-    {"name": "測試招募專員", "email": "recruiter@example.com", "role": "recruiter", "department": None},
-    {"name": "測試主管（研發部）", "email": "manager.rd@example.com", "role": "manager", "department": "研發部"},
-    {"name": "測試主管（營運部）", "email": "manager.ops@example.com", "role": "manager", "department": "營運部"},
-    {"name": "測試主管（業務部）", "email": "manager.sales@example.com", "role": "manager", "department": "業務部"},
-    {"name": "測試主管（行政部）", "email": "manager.admin@example.com", "role": "manager", "department": "行政部"},
+    {"name": "示範管理員", "email": "admin@demo.local", "role": "admin", "department": None},
+    {"name": "示範招募專員", "email": "recruiter@demo.local", "role": "recruiter", "department": None},
+    {"name": "示範用人主管（研發部）", "email": "manager@demo.local", "role": "manager", "department": "研發部"},
+    {"name": "示範用人主管（業務部）", "email": "manager.sales@demo.local", "role": "manager", "department": "業務部"},
+    {"name": "示範用人主管（行政部）", "email": "manager.admin@demo.local", "role": "manager", "department": "行政部"},
 ]
 
-RECRUITER_EMAIL = "recruiter@example.com"
+RECRUITER_EMAIL = "recruiter@demo.local"
 
 # 職缺：title 唯一；manager 以 email 指定；aliases 為 (來源, 平台原文)
 JOBS = [
-    {"title": "Java 後端工程師", "department": "研發部", "manager": "manager.rd@example.com",
+    {"title": "Java 後端工程師", "department": "研發部", "manager": "manager@demo.local",
      "aliases": [("104", "Java 後端工程師")]},
-    {"title": "前端工程師", "department": "研發部", "manager": "manager.rd@example.com",
+    {"title": "前端工程師", "department": "研發部", "manager": "manager@demo.local",
      "aliases": [("104", "前端工程師")]},
-    {"title": "系統分析師", "department": "研發部", "manager": "manager.rd@example.com",
+    {"title": "系統分析師", "department": "研發部", "manager": "manager@demo.local",
      "aliases": [("104", "系統分析師（SA）")]},
-    {"title": "業務專員", "department": "業務部", "manager": "manager.sales@example.com",
+    {"title": "業務專員", "department": "業務部", "manager": "manager.sales@demo.local",
      "aliases": [("104", "業務專員")]},
-    {"title": "行政專員", "department": "行政部", "manager": "manager.admin@example.com",
+    {"title": "行政專員", "department": "行政部", "manager": "manager.admin@demo.local",
      "aliases": [("104", "行政專員")]},
 ]
 

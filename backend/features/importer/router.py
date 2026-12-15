@@ -8,6 +8,7 @@ from contextlib import closing
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from backend.features.demo.guard import forbid_in_demo
 from pydantic import BaseModel
 
 from backend.core.access_log import log_access
@@ -55,7 +56,7 @@ def _result_out(summary: ImportSummary) -> ImportResultOut:
     )
 
 
-@router.post("/eml", response_model=ImportResultOut)
+@router.post("/eml", response_model=ImportResultOut, dependencies=[Depends(forbid_in_demo)])
 def import_eml(
     request: Request,
     files: Annotated[list[UploadFile], File(...)],
@@ -91,7 +92,7 @@ def import_eml(
     return _result_out(summary)
 
 
-@router.post("/sync", response_model=SyncResultOut)
+@router.post("/sync", response_model=SyncResultOut, dependencies=[Depends(forbid_in_demo)])
 def sync_emails(
     request: Request,
     user: Annotated[CurrentUser, Depends(require_role("admin", "recruiter"))],

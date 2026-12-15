@@ -17,6 +17,7 @@ from datetime import date, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from backend.features.demo.guard import forbid_in_demo
 from openpyxl import load_workbook
 
 from backend.core.access_log import log_access
@@ -307,7 +308,7 @@ def summary(
     return {"rows": row["rows"], "imported_at": row["imported_at"]}
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(forbid_in_demo)])
 def import_history(
     request: Request,
     file: UploadFile = File(...),
