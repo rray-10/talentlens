@@ -216,7 +216,7 @@ def list_job_options(conn: sqlite3.Connection, user: CurrentUser) -> list[dict[s
 
     - admin：全部職缺，最後加「待指派」
     - recruiter：自己負責的職缺
-    - manager：只有本版不開放（scope 為 0 筆）
+    - manager：自己是用人主管的職缺
     """
     if user.role == "admin":
         rows = conn.execute("SELECT id, title FROM jobs ORDER BY title").fetchall()

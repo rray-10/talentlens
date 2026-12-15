@@ -18,8 +18,9 @@ def resume_scope(user: CurrentUser, alias: str = "r") -> Tuple[str, List[object]
             [user.id],
         )
     if user.role == "manager":
+        # 用人主管：自己是用人主管的職缺的履歷（唯讀）。未分類（job_id 為 NULL）不符合。
         return (
-            f"{alias}.id IN (SELECT resume_id FROM v_manager_resumes WHERE manager_id = ?)",
+            f"{alias}.job_id IN (SELECT id FROM jobs WHERE hiring_manager_id = ?)",
             [user.id],
         )
     return "0 = 1", []  # 未知角色不給任何資料
