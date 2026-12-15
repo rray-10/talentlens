@@ -25,3 +25,6 @@ docs/PROMPT_SKELETON.md
 
 # 本機示範容器的資料夾（含資料庫，不進版控）
 demo-data/
+
+# 職缺說明與內部訪談資料（不進版控）
+data/job-description/
