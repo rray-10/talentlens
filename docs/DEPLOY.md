@@ -178,6 +178,20 @@ docker run --rm -v /srv/talentlens/data:/app/data talentlens python -m backend.f
 
 其他人員登入後由管理員在「權限管理 → 帳號」新增。
 
+**第一個管理員的密碼**：
+- 密碼由系統隨機產生（16 字元，英文加數字），**只顯示一次**，之後無法再查看。
+- 看到密碼後立即交給該管理員本人；不要寫在聊天、文件或 Notion 裡，也要清除終端機畫面紀錄。
+- 忘記密碼時，在伺服器上重新產生（會讓該帳號所有登入失效）：
+
+```bash
+# Mac
+docker run --rm -v "$HOME/talentlens-data:/app/data" talentlens python -m backend.features.accounts.seed reset-password --email 管理員信箱
+# Linux
+docker run --rm -v /srv/talentlens/data:/app/data talentlens python -m backend.features.accounts.seed reset-password --email 管理員信箱
+```
+
+這個指令只能在伺服器本機執行，遠端的使用者無法重設別人的密碼。
+
 ### Render（一個 Web Service，用 `TL_MODE` 切換）
 
 只需要一個 Web Service。要切換示範版與發表版，改 `TL_MODE` 即可（會觸發重新部署，資料重置）。
