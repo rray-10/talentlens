@@ -15,6 +15,7 @@ import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from backend.features.demo.guard import forbid_in_demo
 from openpyxl import load_workbook
 
 from backend.core import clock
@@ -157,7 +158,7 @@ def store_conditions(conn: sqlite3.Connection, checked: list[dict[str, Any]], fi
     return batch_id, re_evaluated
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(forbid_in_demo)])
 def import_conditions(
     request: Request,
     file: UploadFile = File(...),

@@ -223,7 +223,7 @@ def add_resumes(
             "source": source,
             "referrer": f"{rng.choice(SURNAMES)}{rng.choice(GIVEN)}（{rng.choice(['研發部', '營運部'])}）" if source == "內推" else None,
             "name": name,
-            "email": None if parse_failed else f"dev{i + 1}@example.com",
+            "email": f"dev{i + 1}@example.com",  # 解析失敗也保留寄件人信箱（真實信件一定有寄件人）
             "school": None if parse_failed else school,
             "major": None if parse_failed else major,
             "degree": None if parse_failed else rng.choice(DEGREES),

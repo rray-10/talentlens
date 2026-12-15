@@ -17,7 +17,8 @@ def _counts(db_path):
 
 def test_load_creates_dataset_and_second_load_is_idempotent(db_path):
     first = run.load(db_path)
-    assert len(first["issued"]) == len(PEOPLE)
+    assert first["issued"] == []  # 示範帳號用固定密碼，不發隨機密碼
+    assert len(PEOPLE) == 5
     counts = _counts(db_path)
     assert counts["jobs"] == len(JOBS)
     assert counts["aliases"] == sum(len(j["aliases"]) for j in JOBS)
@@ -57,7 +58,9 @@ def test_full_clear_removes_jobs_and_deactivates_people(db_path):
     counts = _counts(db_path)
     assert counts["jobs"] == 0
     assert counts["aliases"] == 0
-    assert counts["active_people"] == 0
+    # 系統中唯一的啟用中管理員不能被停用（帳號服務的規則），因此保留示範管理員
+    assert counts["active_people"] == 1
+    assert any("admin@demo.local" in label for label in report["skipped"])
 
 
 def test_load_after_full_clear_restores_dataset(db_path):

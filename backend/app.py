@@ -15,6 +15,8 @@ from backend.features.resumes.router import router as resumes_router
 from backend.features.jobs.router import router as jobs_router
 from backend.features.accounts.router import router as accounts_router
 from backend.features.auth.router import router as auth_router
+from backend.features.demo.config import demo_mode_enabled
+from backend.features.demo.router import router as demo_router
 from backend.features.importer.router import router as importer_router
 
 
@@ -28,6 +30,10 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
         purge_expired_sessions(conn)
     finally:
         conn.close()
+    if demo_mode_enabled():  # 示範版：空庫時自動寫入種子資料（load 可重複執行，也會把示範帳號密碼還原）
+        from backend.seed.run import load as load_seed
+
+        load_seed(db_path)
     app = FastAPI(title="履歷信件篩選管理系統 API", version="0.1.0")
     app.state.db_path = db_path
     app.state.cookie_secure = cookie_secure
@@ -38,6 +44,7 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
     app.include_router(jobs_router, prefix="/api")
     app.include_router(assign_router, prefix="/api")
     app.include_router(resumes_router, prefix="/api")  # 阿崴：履歷列表與詳情
+    app.include_router(demo_router, prefix="/api")  # 示範模式狀態與每日重置（非示範模式不生效）
     app.include_router(importer_router, prefix="/api")  # Aiden：匯入信件（US-17）
     from backend.features.jobs.conditions import router as job_conditions_router  # 職缺條件匯入（P07）
 

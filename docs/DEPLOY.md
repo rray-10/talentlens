@@ -110,8 +110,25 @@ CRON_TZ=Asia/Taipei
 - [ ] `TL_COOKIE_SECURE` 為 1（或未設定）
 - [ ] Nginx 日誌不記錄查詢字串
 - [ ] `data/app.db` 權限為 600，備份已加密
-- [ ] 所有開發帳號（example.com、demo）已停用或刪除密碼；系統管理員密碼已更換
+- [ ] 地端版**不設定** `TL_DEMO_MODE`（示範帳號與示範按鈕都不會出現）
+- [ ] 系統管理員由伺服器本機建立（`features.accounts.seed`），密碼只顯示一次
 - [ ] 永久刪除會同時刪除附件與 `.eml` 檔案（履歷功能完成後確認）
 - [ ] 部門清單、履歷保存期限已由 PM 確認
 - [ ] 前端以 `npm run build` 產生 dist，並在正式網址實際登入測試
 - [ ] 收信信箱已設定（`TL_MAILBOX`），`sync --dry-run` 成功，每日 09:00 排程已建立
+
+## 7. 示範版（公開，Render）與地端版的分流
+
+同一份程式碼與同一個 Dockerfile，只靠環境變數區分：
+
+| 環境變數 | 示範版（Render） | 地端版（企業） |
+|---|---|---|
+| `TL_DEMO_MODE` | `1` | 不設定 |
+| `TL_DEMO_RESET_TOKEN` | 設定（Secret），給每日重置用 | 不設定 |
+| `TL_COOKIE_SECURE` | `1` | `1`（http 測試才設 `0`） |
+| `TL_MAILBOX` | 不設定 | 設定 |
+| `TL_DEV_PARSE_LOG` | 不設定 | 不設定 |
+
+- 示範模式：啟動時若沒有種子資料會自動寫入；示範帳號（`@demo.local`）固定密碼、不可修改；匯入與匯出停用；登入頁顯示示範按鈕。
+- 每日重置：`POST /api/demo/reset`，標頭 `X-Demo-Reset-Token: <TL_DEMO_RESET_TOKEN>`，清空履歷、歷史、職缺後重新寫入種子資料。排程可用 GitHub Actions 或 Render Cron Job 每日呼叫。
+- 地端版的 Docker 執行方式：`docker run -p 8000:8000 -v <資料夾>:/app/data --env-file .env <映像>`，資料留在該資料夾。
