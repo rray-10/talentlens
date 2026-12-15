@@ -34,7 +34,7 @@ def _user_id(conn, email: str) -> int:
 
 
 
-def load(path: Path = DB_PATH, resumes: int = 80) -> Dict[str, Any]:
+def load(path: Path = DB_PATH, resumes: int = 200, history: int = 300) -> Dict[str, Any]:
     init_db(path)
     conn = get_conn(path)
     report: Dict[str, Any] = {"version": SEED_VERSION, "created": [], "existing": [], "issued": []}
@@ -101,7 +101,7 @@ def load(path: Path = DB_PATH, resumes: int = 80) -> Dict[str, Any]:
                     job_context.append({"id": job_id, "manager_id": _user_id(conn, job["manager"])})
                 written = add_resumes(conn, resumes, jobs=job_context, recruiter_id=recruiter_id)
                 from backend.seed.history import add_history_samples
-                history_rows = add_history_samples(conn)
+                history_rows = add_history_samples(conn, history)
                 # 職缺條件 → 判定引擎 → 依判定結果推進流程（與正式流程相同的規則）
                 from backend.features.jobs.conditions import store_conditions, validate
                 from backend.seed.dataset import CONDITIONS
@@ -118,7 +118,7 @@ def load(path: Path = DB_PATH, resumes: int = 80) -> Dict[str, Any]:
                 counts = advance_flows(conn)
                 conn.commit()
                 report["created"].append(f"履歷：{written} 筆")
-                report["created"].append(f"歷史比對範例：{history_rows} 筆")
+                report["created"].append(f"歷史紀錄：{history_rows} 筆")
                 report["created"].append(f"職缺條件：{len(checked)} 列，判定 {re_evaluated} 筆履歷")
                 report["created"].append(f"流程：推進 {counts['流程推進']} 筆、結案 {counts['結案']} 筆")
     finally:

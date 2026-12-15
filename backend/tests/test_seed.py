@@ -135,3 +135,23 @@ def test_resume_seed_is_identical_on_every_run(db_path, tmp_path):
         "SELECT job_id, match_result, stage, name, received_at FROM resumes ORDER BY id").fetchall()]
     conn.close()
     assert first == second
+
+
+def test_default_load_writes_200_resumes_300_history_rows_and_5_jobs(db_path):
+    report = run.load(db_path)
+
+    assert _resume_count(db_path) == 200
+    conn = get_conn(db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM candidate_history").fetchone()[0] == 300
+        assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 5
+        assert conn.execute("SELECT COUNT(*) FROM candidate_history WHERE imported_by IS NOT NULL").fetchone()[0] == 0
+        # 每位人物的黑名單旗標一致
+        mixed = conn.execute(
+            "SELECT COUNT(*) FROM (SELECT email FROM candidate_history GROUP BY email"
+            " HAVING MIN(blacklisted) <> MAX(blacklisted))"
+        ).fetchone()[0]
+        assert mixed == 0
+    finally:
+        conn.close()
+    assert "歷史紀錄：300 筆" in report["created"]
