@@ -15,7 +15,7 @@ from backend.features.resumes.router import router as resumes_router
 from backend.features.jobs.router import router as jobs_router
 from backend.features.accounts.router import router as accounts_router
 from backend.features.auth.router import router as auth_router
-from backend.features.demo.config import demo_mode_enabled
+from backend.features.demo.config import demo_data_enabled, get_mode
 from backend.features.demo.router import router as demo_router
 from backend.features.importer.router import router as importer_router
 
@@ -30,7 +30,8 @@ def create_app(db_path: Path = DB_PATH, cookie_secure: bool = True) -> FastAPI:
         purge_expired_sessions(conn)
     finally:
         conn.close()
-    if demo_mode_enabled():  # 示範版：空庫時自動寫入種子資料（load 可重複執行，也會把示範帳號密碼還原）
+    get_mode()  # TL_MODE 設定錯誤時在啟動就停止
+    if demo_data_enabled():  # 示範類模式：自動寫入種子資料（load 可重複執行，也會把示範帳號密碼還原）
         from backend.seed.run import load as load_seed
 
         load_seed(db_path)
