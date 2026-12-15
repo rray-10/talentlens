@@ -10,6 +10,7 @@
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架構、頁面地圖、角色權限、登入安全、分工（**開發前必讀**） |
 | [CLAUDE.md](CLAUDE.md) | 給 AI 開發助手讀的硬性規則與常用指令 |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | 部署：地端（Mac／Linux）、Render 示範版與發表版、執行模式 `TL_MODE`、上線檢查清單 |
 
 ## 技術
 
@@ -147,14 +148,17 @@ export CLAMAV_ENABLED=1                    # 5. 讓後端使用掃描（預設 1
 以下步驟的順序很重要，請照做。
 
 ```bash
-# 1. 建立系統管理員（密碼只顯示一次，請記下來）
-.venv/bin/python -m backend.features.accounts.seed --name 系統管理員 --email admin@example.com
-
-# 2. 寫入種子資料：部門組別、測試人員、七個職缺（可重複執行，結果一致）
+# 寫入種子資料：示範帳號、五個職缺、履歷與歷史紀錄（可重複執行，結果一致）
 .venv/bin/python -m backend.seed load
 ```
 
-`load` 會建立示範帳號（管理員、一位招募專員、三位用人主管）、五個職缺、200 筆測試履歷（包含待指派、解析失敗、已結案與備註）與 300 筆歷史紀錄。示範帳號使用固定密碼（見 docs/DEPLOY.md 第 7 節），不會印出隨機密碼。
+示範帳號（`@demo.local`）的密碼固定為 `demo-admin2026`，每次 `load` 都會還原；不會印出隨機密碼。要建立隨機密碼的管理員，用下面的 CLI（密碼只顯示一次）：
+
+```bash
+.venv/bin/python -m backend.features.accounts.seed --name 系統管理員 --email admin@example.com
+```
+
+`load` 會建立示範帳號（管理員、一位招募專員、三位用人主管）、五個職缺、200 筆測試履歷（包含待指派、解析失敗、已結案與備註）與 300 筆歷史紀錄。
 
 履歷筆數可以調整：`--resumes 200`；不要履歷用 `--resumes 0`。內容固定，每台電腦產生的資料相同。
 
@@ -170,7 +174,7 @@ export CLAMAV_ENABLED=1                    # 5. 讓後端使用掃描（預設 1
 .venv/bin/python -m backend.seed clear --all
 ```
 
-完整移除後，測試帳號會無法登入。重新執行 `load` 會啟用帳號，密碼沿用原本那組；要改密碼，先 `load` 再 `reset-password`。
+完整移除後，測試帳號會無法登入。重新執行 `load` 會啟用示範帳號，並把密碼還原為 `demo-admin2026`。
 
 **忘記管理員密碼**：
 

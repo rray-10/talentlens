@@ -127,6 +127,7 @@ CRON_TZ=Asia/Taipei
 | `presentation` | 發表版（Render，上台用） | `@demo.local`，固定密碼 | 無，手動輸入帳密 | 可用 | 停用 |
 
 - 示範帳號（`@demo.local`）：管理員、招募專員、三位用人主管（研發、業務、行政）。固定密碼 `demo-admin2026`，不可改密碼、停用、改名、改角色（403），每次啟動與重置會還原密碼。
+- `demo` 與 `presentation` 用的是**同一組帳號與密碼**，差別只在登入頁是否顯示按鈕。密碼寫在程式碼裡（`backend/features/demo/config.py`、`frontend/src/features/demo/demoAccounts.ts`），不是環境變數，要改密碼就要改程式碼並重新部署。
 - 五個示範帳號看到的範圍不同：管理員與招募專員看全部履歷；三位主管各自只看自己負責的職缺。
 - 示範類模式啟動時，若資料庫沒有種子資料會自動寫入；`POST /api/demo/reset` 可清空後重新寫入。
 - `TL_MODE` 設成其他值時，程式啟動就會停止。
@@ -177,14 +178,38 @@ docker run --rm -v /srv/talentlens/data:/app/data talentlens python -m backend.f
 
 其他人員登入後由管理員在「權限管理 → 帳號」新增。
 
-### Render（示範版與發表版）
+### Render（一個 Web Service，用 `TL_MODE` 切換）
 
-1. 在 Render 建立 Web Service，來源為 GitHub 倉庫，分支選擇要部署的分支，Runtime 選 Docker。
-2. 環境變數：`TL_MODE`（`demo` 或 `presentation`）、`TL_COOKIE_SECURE=1`、`TL_DEMO_RESET_TOKEN`（設為 Secret）。
-3. 每日重置：排程每天呼叫一次（例如 GitHub Actions 的 schedule）：
-   ```bash
-   curl -X POST -H "X-Demo-Reset-Token: $TL_DEMO_RESET_TOKEN" https://<網址>/api/demo/reset
-   ```
-4. Render 免費方案會在閒置後休眠，且檔案系統會在重新部署或重啟時清空；資料靠啟動種子與每日重置還原。
+只需要一個 Web Service。要切換示範版與發表版，改 `TL_MODE` 即可（會觸發重新部署，資料重置）。
+
+**建立服務**
+
+1. **New → Web Service**，連結 GitHub 倉庫 `rray-10/talentlens`。
+2. **Branch**：`deploy/demo`。
+3. **Language／Runtime**：選 **Docker**（不要選 Python）。
+4. **Root Directory**：留空。**Dockerfile Path**：留空或填 `Dockerfile`。
+5. **Region**：任選（例如 Singapore）。**Instance type**：Free。
+
+**環境變數**（可以逐一加入，也可以用 Render 的 **Add from .env** 貼上）：
+
+| Key | Value | 說明 |
+|---|---|---|
+| `TL_MODE` | `demo` | 發表時改成 `presentation` |
+| `TL_COOKIE_SECURE` | `1` | 必須 |
+| `TL_DEMO_RESET_TOKEN` | 用 `openssl rand -hex 32` 產生 | 設為 **Secret** |
+
+**使用 Add from .env 的注意事項**：
+- 這個檔案只存在你的電腦上（`.env` 已在 `.gitignore`），**不要提交到 GitHub**，也不要貼到聊天或文件裡。
+- 只放 Render 需要的變數，不要把本機的 `TL_MAILBOX` 或其他金鑰放進去。
+
+部署完成後，開啟 Render 給的網址，應該看到登入頁與示範按鈕（`demo`）。
+
+**每日重置**：排程每天呼叫一次：
+```bash
+curl -X POST -H "X-Demo-Reset-Token: $TL_DEMO_RESET_TOKEN" https://<網址>/api/demo/reset
+```
+排程可以用 Render Cron Job（先確認費用），或外部 cron 服務。GitHub Actions 的 schedule 只會在預設分支（`master`）執行，不適用於 `deploy/demo`。
+
+Render 免費方案會在閒置後休眠，檔案系統在重新部署或重啟時會清空；資料靠啟動種子與每日重置還原。
 
 示範版的 README 與作品集說明必須寫清楚：資料皆為虛構、會定期重置、示範帳號與密碼的用途。
