@@ -250,6 +250,25 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         )
     ]
 
+    # 人工編輯併入操作紀錄：來自存取紀錄 resume_edit（只有時間與操作人，不含欄位內容）
+    history += [
+        {
+            "event": "編輯",
+            "source": "手動",
+            "operator": e["operator"],
+            "old_value": None,
+            "new_value": None,
+            "note": "編輯履歷",
+            "changed_at": _to_iso(e["occurred_at"]),
+        }
+        for e in conn.execute(
+            "SELECT a.occurred_at, u.name AS operator FROM access_logs a LEFT JOIN users u ON u.id = a.user_id"
+            " WHERE a.action = 'resume_edit' AND a.target_type = 'resume' AND a.target_id = ?",
+            (resume_id,),
+        )
+    ]
+    history.sort(key=lambda item: item["changed_at"] or "", reverse=True)
+
     # 流程時間軸：每個階段最近一次進入的時間與來源（沒有進入過的為 None）
     timeline = []
     for stage in ("待聯繫", "已聯繫", "已安排面試", "錄取", "未錄取"):

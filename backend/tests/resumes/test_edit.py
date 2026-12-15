@@ -150,3 +150,17 @@ def test_detail_shows_edit_permission(client: TestClient, conn: sqlite3.Connecti
                             pre_close_match_result="不符合")
     assert client.get(f"/api/resumes/{open_rid}", headers=as_user(RECRUITER_A)).json()["can_edit_fields"] is True
     assert client.get(f"/api/resumes/{closed_rid}", headers=as_user(RECRUITER_A)).json()["can_edit_fields"] is False
+
+
+def test_edit_appears_in_detail_history_without_field_content(
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
+) -> None:
+    # 人工編輯要出現在詳情的操作紀錄（事件「編輯」、操作人），且不含欄位內容
+    rid = add_resume(job_id=JOB_A, name="舊名字", school=None)
+    assert _patch(client, rid, {"name": "祕密新名字"}, user=ADMIN).status_code == 200
+    history = client.get(f"/api/resumes/{rid}", headers=as_user(RECRUITER_A)).json()["status_history"]
+    edits = [h for h in history if h["event"] == "編輯"]
+    assert len(edits) == 1
+    assert edits[0]["operator"] is not None
+    assert edits[0]["note"] == "編輯履歷"
+    assert "祕密新名字" not in str(history)
