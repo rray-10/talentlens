@@ -325,7 +325,7 @@ hr-homework/
 
 - 已完成：版面、路由、選單、角色守門、共用元件與常數；登入與 Session（含閒置登出、登入鎖定、失效原因提示）；存取紀錄（保留兩年）；帳號管理（P06，含管理員重設密碼、解除鎖定、部門下拉選單）；SQLite schema v2 與 migration 0001–0003；前端改接 API。
 - 進行中（`feature/auth`，欣芮）：P07 職缺與負責人（後端與前端）。
-- 之後：轉寄收件人清單（阿圭使用 `GET /api/lookup/managers`）、履歷列表與詳情（阿崴）、首頁與轉寄（阿圭）、收信與匯入（Aiden）。
+- 之後：履歷列表與詳情（阿崴）、首頁與轉寄（阿圭）、收信與匯入（Aiden）。
 - 之後接真正 API 時，只改 `auth/authConfig.ts` 的 `AUTH_MODE` 與 `auth/authService.ts` 內部。
 - 尚未做：操作紀錄查詢頁（P08）、使用者自行改密碼、密碼找回。
 
@@ -371,7 +371,7 @@ hr-homework/
   - 管理員重設密碼（`SESSION_PASSWORD_RESET`）：「密碼已被重設，請使用新密碼重新登入」
   - 帳號停用（`SESSION_DISABLED`）：「此帳號已停用，請聯絡系統管理員」
   - 其他撤銷原因回到一般的「請重新登入」，不顯示額外提示。
-- **轉寄收件人清單**：`GET /api/lookup/managers` 只給系統管理員與招募專員，回傳啟用中的用人主管（姓名、部門）。用人主管本身回 403。停用的主管不會出現在清單中。
+- ~~**轉寄收件人清單**~~：`GET /api/lookup/managers` 已隨轉寄功能移除。
 
 ## 18. 修改方式
 
@@ -465,7 +465,7 @@ hr-homework/
 | `attachments` | 附件 | `email_id`、`file_name`、`file_path`、`file_size` | `email_id` | 單檔 10 MB；只能 PDF 或 DOCX；經需登入的 API 下載 |
 | `notes` | 備註 | `resume_id`、`author_id`、`content`（1–500 字） | `resume_id`、`author_id` | 不可編輯、刪除 |
 | `status_history` | 履歷歷程 | `resume_id`、`event`、`operator_id`、`old_status`、`new_status`、`note` | `resume_id`、`operator_id` | 由觸發器產生；`operator_id` 為 NULL 表示系統 |
-| `forwards` | 轉寄紀錄 | `batch_id`、`resume_id`、`sender_id`、`recipient_id`、`subject`、`body`、`include_attachment`、`result`、`error_message` | `resume_id`、`sender_id`、`recipient_id` | 收件人必須是啟用中的用人主管；一位收件人一列 |
+| `forwards` | 轉寄紀錄（已移除，migration 0021 刪除） | — | — |
 | `processed_messages` | 收信去重與重試 | `message_id`（主鍵）、`kind`、`resume_id`、`via`、`imported_by`、`retry_count`、`last_error` | `resume_id`、`imported_by` | 所有信件（含非應徵信）都記錄；重試最多 3 次 |
 | `resume_field_edits` | 解析欄位修改紀錄（P1） | `resume_id`、`field`、`old_value`、`new_value`、`editor_id` | `resume_id`、`editor_id` | — |
 | `work_experiences`、`resume_skills`、`resume_languages` | 履歷的經歷、技能、語言 | 見 schema | `resume_id` | 隨履歷刪除 |
@@ -513,7 +513,6 @@ hr-homework/
 - 仍負責職缺的招募專員、仍是職缺用人主管的主管，不可停用或改角色。
 - 至少保留一位啟用中的系統管理員。
 - 停用與重設密碼會撤銷該帳號所有 Session。
-- 轉寄收件人必須是啟用中的用人主管。
 - 履歷狀態轉換、封存後不可改狀態、存取紀錄不可修改或刪除（保留期內）。
 
 ## 23. 權限管理現況檢查（與目前規則比對）
@@ -529,7 +528,7 @@ hr-homework/
 | 履歷列表與詳情 | 系統管理員全部；招募專員負責職缺；用人主管看自己是用人主管的職缺（唯讀） | 範圍過濾已實作（`core/permissions.py` 的 `resume_scope`，列表與詳情共用） | 已決定（轉寄移除後改為職缺用人主管） |
 | 待指派佇列 | 人資（系統管理員、招募專員）可看與指派；用人主管看不到 | 已實作（`GET /api/pending-assignments`，`resume_visible` 規則） | ✓（與舊規格「招募看不到未分類」不同，已決定） |
 | 指派職缺 | 人資（系統管理員、招募專員）可指派任何職缺；已對應的履歷可改派 | API 已實作（`POST /api/resumes/{id}/assign-job`）；已封存不可指派；可勾選記住別名 | ✓（招募專員可指派給他人負責的職缺，已決定） |
-| 轉寄收件人清單 | 只列啟用中的用人主管；系統管理員與招募專員可用 | 已實作（`GET /api/lookup/managers`） | ✓ |
+| 轉寄收件人清單 | 已隨轉寄功能移除（`GET /api/lookup/managers` 不再提供） | 已移除 | — |
 | 轉寄預設收件人 | 預設為職缺的用人主管 | 資料已就緒（`jobs.hiring_manager_id`），轉寄功能由阿圭實作 | 待實作（阿圭） |
 | 組別管理 | 建議只有系統管理員 | 資料表與查詢清單已就緒（`GET /api/lookup/teams`），管理畫面尚未實作 | 待實作（待確認權限） |
 | 部門與組別停用 | 停用後不可再指派；既有關聯保留 | 部門已實作；組別觸發器已實作 | ✓（組別畫面待做） |

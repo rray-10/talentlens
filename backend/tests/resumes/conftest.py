@@ -82,17 +82,6 @@ def add_resume(conn: sqlite3.Connection) -> ResumeFactory:
     return _add
 
 
-@pytest.fixture
-def forward(conn: sqlite3.Connection) -> Callable[[int, int, str], None]:
-    def _forward(resume_id: int, manager_id: int, result: str = "成功") -> None:
-        conn.execute(
-            "INSERT INTO forwards (batch_id, resume_id, sender_id, recipient_id, subject, result, error_message)"
-            " VALUES ('b', ?, ?, ?, 's', ?, ?)",
-            (resume_id, RECRUITER_A, manager_id, result, None if result == "成功" else "寄送失敗"),
-        )
-        conn.commit()
-
-    return _forward
 
 
 @pytest.fixture

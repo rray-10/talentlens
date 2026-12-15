@@ -56,9 +56,8 @@ def test_recruiter_exports_only_own_jobs(client, add_resume):
     assert _column(rows, "姓名") == ["自己的"]
 
 
-def test_manager_forbidden(client, add_resume, forward):
-    rid = add_resume(received_at=_days_ago(1))
-    forward(rid, MANAGER_A)
+def test_manager_forbidden(client, add_resume):
+    add_resume(job_id=JOB_A, received_at=_days_ago(1))  # 即使是自己的職缺，用人主管也不能匯出
     response = client.get(URL, headers=as_user(MANAGER_A))
     assert response.status_code == 403
     assert response.json()["code"] == "FORBIDDEN"
