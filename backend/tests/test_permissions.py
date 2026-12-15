@@ -61,11 +61,21 @@ def test_recruiter_sees_only_own_jobs_and_not_unclassified(conn, make_user):
     assert can_access_resume(conn, _as(s["rec_a"], "recruiter"), s["r3"]) is False
 
 
-def test_manager_sees_only_successfully_forwarded_resumes(conn, make_user):
+def test_manager_sees_resumes_of_jobs_where_they_are_hiring_manager(conn, make_user):
     s = _seed(conn, make_user)
     manager = _as(s["manager"], "manager", "研發部")
-    assert _visible(conn, manager) == [s["r1"]]
-    assert can_access_resume(conn, manager, s["r2"]) is False
+    # 兩個職缺的用人主管都是 manager，因此 r1、r2 可見；未分類的 r3 不可見
+    assert _visible(conn, manager) == [s["r1"], s["r2"]]
+    assert can_access_resume(conn, manager, s["r3"]) is False
+
+
+def test_manager_loses_access_when_replaced_as_hiring_manager(conn, make_user):
+    s = _seed(conn, make_user)
+    other = make_user("mgr2@example.com", role="manager")
+    conn.execute("UPDATE jobs SET hiring_manager_id = ? WHERE id = ?", (other, s["job_a"]))
+    conn.commit()
+    assert can_access_resume(conn, _as(s["manager"], "manager", "研發部"), s["r1"]) is False
+    assert can_access_resume(conn, _as(other, "manager", "研發部"), s["r1"]) is True
 
 
 def test_reassigning_job_takes_effect_without_relogin(conn, make_user):

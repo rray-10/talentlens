@@ -28,14 +28,10 @@ def test_recruiter_gets_own_jobs_only(client: TestClient) -> None:
     assert options(client, RECRUITER_A) == [{"id": JOB_A, "title": "Java 後端工程師"}]
 
 
-def test_manager_gets_jobs_of_resumes_forwarded_to_self(
-    client: TestClient, add_resume: ResumeFactory, forward
-) -> None:
-    a = add_resume(job_id=JOB_A)
-    b = add_resume(job_id=JOB_B)
-    u = add_resume(job_id=None)
-    forward(a, MANAGER_A)
-    forward(u, MANAGER_A)  # 未分類不列為選項
-    forward(b, MANAGER_A, "失敗")
+def test_manager_gets_only_jobs_where_they_are_hiring_manager(client: TestClient, add_resume: ResumeFactory) -> None:
+    # 用人主管只看自己是用人主管的職缺（JOB_A 的主管是 MANAGER_A）；未分類不列為選項
+    add_resume(job_id=JOB_A)
+    add_resume(job_id=JOB_B)
+    add_resume(job_id=None)
     assert options(client, MANAGER_A) == [{"id": JOB_A, "title": "Java 後端工程師"}]
-    assert options(client, MANAGER_B) == []
+    assert options(client, MANAGER_B) == [{"id": JOB_B, "title": "UI／UX 設計師"}]
