@@ -9,7 +9,6 @@ export type RouteKey =
   | 'dashboard'
   | 'resumes'
   | 'resumeDetail'
-  | 'archived'
   | 'adminAccounts'
   | 'adminJobs'
   | 'adminHistory'
@@ -48,12 +47,6 @@ export const ROUTE_CONFIG: readonly RouteEntry[] = [
     menu: { label: '履歷', icon: FileText, activePrefix: '/resumes' },
   },
   { key: 'resumeDetail', path: '/resumes/:id', roles: ROLES },
-  // 已封存頁已改為「包含已結案」，線框不畫獨立頁面（路由保留，不在選單中）
-  {
-    key: 'archived',
-    path: '/archived',
-    roles: ['admin', 'recruiter'],
-  },
   // 權限管理有兩個分頁（帳號、職缺與負責人）；選單預設進「帳號」
   {
     key: 'adminAccounts',

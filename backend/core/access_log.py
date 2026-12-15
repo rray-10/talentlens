@@ -10,7 +10,7 @@ ACTIONS = frozenset(
         "login_success", "login_failed", "login_locked",
         "logout", "idle_logout",
         "view_resume", "download_attachment", "export_pdf",
-        "archive", "restore", "permanent_delete", "assign_job",
+        "restore", "assign_job",
         "account_create", "account_update", "account_disable",
         "password_reset", "unlock",
         "import_emails",

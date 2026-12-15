@@ -29,9 +29,6 @@ export interface ResumeTableProps {
     selectedIds: number[];
     onChange: (ids: number[]) => void;
   };
-  /** P05 額外的欄位（封存時間、原因、操作），接在 8 個資料欄之後 */
-  extraColumns?: TableColumnsType<ResumeListItem>;
-  /** 狀態欄標題；P05 為「狀態（封存前）」 */
 }
 
 function Unparsed() {
@@ -96,7 +93,6 @@ export function ResumeTable({
   onSortChange,
   search,
   selection,
-  extraColumns = [],
 }: ResumeTableProps) {
   // 整列可點：每一格都包成同一個連結，未讀時整列粗體
   const cell =
@@ -160,7 +156,7 @@ export function ResumeTable({
   ];
 
   // 由 sortField／sortOrder 控制表頭的排序圖示，不讓 antd 自己排序
-  const controlledColumns = [...columns, ...extraColumns].map((column) => ({
+  const controlledColumns = columns.map((column) => ({
     ...column,
     sortOrder:
       column.key === sortField ? (sortOrder === 'asc' ? ('ascend' as const) : ('descend' as const)) : null,

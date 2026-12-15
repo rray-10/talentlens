@@ -17,7 +17,7 @@
 |---|---|---|
 | M1 登入／登出 | 帳密登入、登出、閒置登出、登入鎖定（見第 17 節） | 要做 |
 | M2 履歷管理 | 收信、解析、列表、搜尋篩選、詳情、狀態、批次操作 | 要做 |
-| M4 已封存履歷 | 封存、查看、還原、永久刪除（僅管理員） | 要做 |
+| M4 已結案履歷 | 結案、還原（已結案的履歷以「包含已結案」在列表查看；不做永久刪除） | 要做 |
 | M5 首頁儀表板 | 卡片、趨勢、週報、匯出 PDF | 要做 |
 | M6 權限管理 | 帳號管理（P06）、職缺與負責人（P07） | 要做（兩個分頁） |
 | 存取紀錄 | 後端寫入關鍵事件（第 17 節） | 簡易版要做；不做查詢頁（P08） |
@@ -65,7 +65,7 @@ hr-homework/
 │   ├── features/
 │   │   ├── auth/                  登入、登出、目前使用者
 │   │   ├── importer/              收信與解析
-│   │   ├── resumes/               列表、詳情、狀態、封存、還原、刪除
+│   │   ├── resumes/               列表、詳情、流程、結案、還原、人工審核
 │   │   ├── dashboard/             首頁統計、週報、PDF
 │   │   ├── accounts/              帳號管理（P06）
 │   │   └── jobs/                  職缺與平台職缺名稱對照
@@ -102,7 +102,7 @@ hr-homework/
 | 角色 | 代碼 | 登入後落地頁 | 可見資料範圍 |
 |---|---|---|---|
 | 系統管理員 | `admin` | `/` 首頁 | 全部職缺，含「未分類」 |
-| 招募專員 | `recruiter` | `/` 首頁 | 負責職缺的履歷（含已封存），看不到「未分類」 |
+| 招募專員 | `recruiter` | `/` 首頁 | 負責職缺的履歷（含已結案），看不到「未分類」 |
 | 用人主管 | `manager` | `/resumes` 履歷列表 | 自己是用人主管的職缺的履歷，全部唯讀 |
 
 - 資料範圍一律由後端過濾，前端隱藏只是體驗；直接呼叫 API 也要回 403。
@@ -117,8 +117,7 @@ hr-homework/
 | 履歷列表與詳情 | 全部 | 負責職缺 | 自己是用人主管的職缺（唯讀） |
 | 下載附件 | ✓ | ✓ | 自己是用人主管的職缺 |
 | 變更狀態、加備註 | ✓ | ✓ | — |
-| 封存、還原 | ✓ | ✓ | — |
-| 永久刪除 | ✓ | — | — |
+| 結案、還原 | ✓ | ✓ | — |
 | 職缺與負責人 | ✓ | — | — |
 | 帳號管理（新增、編輯、停用、重設密碼、解除鎖定） | ✓ | — | — |
 | 待指派佇列（查看、指派職缺） | ✓ | ✓ | — |
@@ -134,7 +133,6 @@ hr-homework/
 | P02 | `/` | 首頁儀表板 | `pages/dashboard/` | admin、recruiter | 首頁 | 做 |
 | P03 | `/resumes` | 履歷列表 | `pages/resumes/` | 全部 | 履歷 | 做 |
 | P04 | `/resumes/:id` | 履歷詳情 | `pages/resume-detail/` | 全部（manager 限自己的） | — | 做 |
-| P05 | `/archived` | 已封存履歷 | `pages/archived/` | admin、recruiter | 已封存履歷 | 做 |
 | P06 | `/admin/accounts` | 帳號管理 | `pages/admin/accounts/` | admin | 權限管理（分頁） | 做 |
 | P07 | `/admin/jobs` | 職缺與負責人 | `pages/admin/jobs/` | admin | 權限管理 | 做 |
 | P08 | `/admin/logs` | 操作紀錄 | — | admin | — | 不做（後端照寫） |
@@ -149,7 +147,7 @@ hr-homework/
 | 頁面 | 顯示內容 | 按鈕 | 觸發來源 |
 |---|---|---|---|
 | P09 無權限 | 「你沒有權限查看此頁面」 | admin、recruiter 為「回到首頁」（`/`）；manager 為「回到履歷列表」（`/resumes`） | 路由守門判定角色不符；頁面 API 回 403；直接開啟 `/403` |
-| P10 找不到頁面 | 「找不到此頁面」 | 同上 | 未定義的路徑；詳情 API 回 404（履歷不存在或已永久刪除） |
+| P10 找不到頁面 | 「找不到此頁面」 | 同上 | 未定義的路徑；詳情 API 回 404（履歷不存在） |
 
 兩頁都在 `AppLayout` 內顯示，保留選單與 Header。
 
@@ -159,7 +157,6 @@ hr-homework/
 |---|---|---|
 | 首頁 | `/` | admin、recruiter |
 | 履歷 | `/resumes` | admin、recruiter、manager |
-| 已封存履歷 | `/archived` | admin、recruiter |
 | 權限管理 | `/admin/jobs` | admin |
 
 - 不可見的選單直接不渲染，不用停用（disabled）顯示。
@@ -228,7 +225,6 @@ hr-homework/
 ### 共用常數（`lib/constants.ts`）
 
 - `SOURCE_CHANNELS`：104、111、小雞上工、內推、自行投遞、其他（待確認）。
-- `ARCHIVE_REASONS`：前端目前仍是舊的封存原因清單，與後端的結案原因不一致。封存按鈕仍呼叫舊的 `/archive` 路由，後端已沒有此路由，待改為結案。
 
 ## 10. 共用元件（`components/`）
 
@@ -238,7 +234,6 @@ hr-homework/
 | `DataTable` | 包裝 Ant Design Table，支援伺服器端分頁與排序 | `columns`、`dataSource`、`loading`、`rowKey`、`pagination`、`sort`、`onRowClick?` |
 | `StatusTag` | 狀態標籤 | `status` |
 | `ConfirmDialog` | 確認視窗，危險操作用紅色 | `open`、`title`、`content?`、`danger?`、`confirmText`、`onConfirm`、`onCancel` |
-| `ReasonModal` | 必選原因（封存用） | `open`、`title`、`options`、`onSubmit(reason)`、`onCancel`、`errorMessage?` |
 | `EmptyState` | 空狀態 | `description`、`action?` |
 | `ErrorPanel` | 錯誤與重試 | `message`、`onRetry?` |
 | `LoadingBlock` | 載入中的統一外觀 | — |
@@ -249,8 +244,6 @@ hr-homework/
 
 | 彈窗 | 放在 | 使用頁面 | 負責模組 |
 |---|---|---|---|
-| 封存原因 | `features/resumes/ArchiveModal.tsx`（內部用 `ReasonModal`） | P03、P04 | 阿崴 |
-| 永久刪除確認 | `features/resumes/PermanentDeleteModal.tsx` | P05 | 欣芮 |
 | 職缺表單（含平台職缺名稱對照） | `features/admin/jobs/JobForm.tsx` | P07 | 欣芮 |
 | 帳號表單、新密碼顯示彈窗、重設密碼確認 | `features/admin/accounts/` | P06 | 欣芮 |
 
@@ -263,17 +256,16 @@ hr-homework/
 
 | 項目 | 舊版文件 | 目前採用 | 待確認 |
 |---|---|---|---|
-| 已封存路徑 | `/archive` | `/archived` | — |
 | 權限管理 | 三個分頁 | 兩個分頁：「帳號」「職缺與負責人」 | — |
 | 閒置登出 | 做 | 做（30 分鐘，不跳提醒） | — |
 | 403 行為 | 導向 `/403` | 保留原網址顯示 P09 | — |
 | 登入落點 | US-01 寫「履歷列表」 | admin、recruiter 到 `/`，manager 到 `/resumes` | 修正 US-01 文字 |
-| 週報「收到履歷數」 | 未定義 | 不含系統自動封存的非應徵信 | 待 PM 確認 |
+| 週報「收到履歷數」 | 未定義 | 不含結案原因為「非應徵信」的履歷（目前實作） | 待 PM 確認 |
 | recruiter 打開他人職缺的履歷 | 規格寫 403 | 依規格回 403；若要不透露編號存在則改 404，前後端需一致 | 待 PM 確認 |
 | 平台職缺名稱對照變更 | 未定義 | 儲存時重新比對「待指派」履歷（不再歸類「未分類」） | 待 PM 確認 |
 | 找不到職缺的履歷 | 歸「未分類」，招募專員看不到 | 進「待指派」佇列，人資（系統管理員、招募專員）可看與指派；不可略過或刪除 | 已決定，需同步修改規格書 |
 | 組織結構 | 規格與分工表以部門為單位 | 兩層：部門 →（可選）組別；職缺與主管以組別／部門對應，用人主管由職缺指定 | 已決定 |
-| 封存與還原的負責人 | 手冊寫欣芮 | 阿崴：封存 API、還原 API、封存原因彈窗、P03/P04 封存鈕；欣芮：P05 頁面、永久刪除 | 已同意 |
+| 結案與還原的負責人 | 手冊寫欣芮 | 阿崴：結案與還原 API、結案彈窗、P04 結案鈕；欣芮：平台與權限（封存與永久刪除已取消，見第 9 節與 CLAUDE.md 規則 9） | 已同意（封存已改為結案，永久刪除已取消） |
 | 存取紀錄 | 操作紀錄 P08 移出 MVP | 後端簡易版寫入關鍵事件，不做查詢頁；保留兩年 | 已決定 |
 | 帳號初始密碼 | 未定義 | 系統產生隨機密碼，只顯示一次；不用固定預設密碼。例外：`TL_MODE` 為 `demo` 或 `presentation` 時，`@demo.local` 示範帳號使用固定密碼並鎖定，只存在示範類環境 | 已決定：隨機；示範例外已決定（群組確認後修訂規則 7） |
 | 登入鎖定的錯誤訊息 | 未定義 | 鎖定中顯示「登入失敗次數過多，請 15 分鐘後再試」。只代表帳號存在且被鎖定，不透露密碼是否正確 | 已決定：顯示 |
@@ -284,8 +276,8 @@ hr-homework/
 
 | 負責人 | 範圍 | 可直接修改 |
 |---|---|---|
-| 欣芮 | 平台底層、登入與權限、存取紀錄、帳號管理、職缺與負責人、P00、P01、P05 頁面、永久刪除、P06、P07、P09、P10、部署 | `backend/db.py`、`backend/migrations/`、`backend/core/`、`backend/features/auth/`、`backend/features/accounts/`、`backend/features/jobs/`、`frontend/src/auth/`、`frontend/src/layout/`、`frontend/src/app/`、`frontend/src/components/`、`frontend/src/pages/login/`、`frontend/src/pages/archived/`、`frontend/src/pages/admin/`、`frontend/src/pages/forbidden/`、`frontend/src/pages/not-found/`、`frontend/src/features/admin/` |
-| 阿崴 | 履歷列表與詳情、封存與還原（API、封存原因彈窗、P03／P04 封存鈕） | `backend/features/resumes/`、`frontend/src/pages/resumes/`、`frontend/src/pages/resume-detail/`、`frontend/src/features/resumes/`（封存相關） |
+| 欣芮 | 平台底層、登入與權限、存取紀錄、帳號管理、職缺與負責人、P00、P01、P06、P07、P09、P10、部署 | `backend/db.py`、`backend/migrations/`、`backend/core/`、`backend/features/auth/`、`backend/features/accounts/`、`backend/features/jobs/`、`frontend/src/auth/`、`frontend/src/layout/`、`frontend/src/app/`、`frontend/src/components/`、`frontend/src/pages/login/`、`frontend/src/pages/archived/`、`frontend/src/pages/admin/`、`frontend/src/pages/forbidden/`、`frontend/src/pages/not-found/`、`frontend/src/features/admin/` |
+| 阿崴 | 履歷列表與詳情、流程、結案與還原（API、結案彈窗、P04 結案與還原） | `backend/features/resumes/`、`frontend/src/pages/resumes/`、`frontend/src/pages/resume-detail/`、`frontend/src/features/resumes/` |
 | 阿圭 | 首頁儀表板、週報、PDF、PM | `backend/features/dashboard/`、`frontend/src/pages/dashboard/` |
 | Aiden | 收信、解析、匯入信件 | `backend/features/importer/`、P03 匯入彈窗 |
 
@@ -302,7 +294,7 @@ hr-homework/
 
 | 類別 | 規則 | 範例 |
 |---|---|---|
-| 資料夾 | 小寫，多字用連字號 | `resume-detail/`、`archived/` |
+| 資料夾 | 小寫，多字用連字號 | `resume-detail/` |
 | 元件檔 | PascalCase，檔名與元件同名 | `ForwardModal.tsx`、`Header.tsx` |
 | 頁面入口 | 一律 `index.tsx` | `pages/resumes/index.tsx` |
 | Hook | `use` 開頭，檔名與 hook 同名 | `auth/useCurrentUser.ts` |
@@ -356,7 +348,7 @@ hr-homework/
 
 - 寫入 `access_logs` 表，只能新增，不提供修改與刪除的 API。
 - 各功能 API 在關鍵動作時呼叫 `core` 的 `log_access()`。
-- 記錄事件：登入成功、登入失敗、帳號鎖定、登出、閒置登出、查看履歷詳情、下載附件、匯出 PDF、封存、還原、永久刪除、帳號新增、停用、重設密碼、解除鎖定。
+- 記錄事件：登入成功、登入失敗、帳號鎖定、登出、閒置登出、查看履歷詳情、下載附件、匯出 PDF、結案、還原、帳號新增、停用、重設密碼、解除鎖定。
 - 只記「誰、何時、做了什麼、對象編號、來源 IP」，不記履歷內容或個資欄位。
 - MVP 不做查詢頁，需要時由管理員查資料庫。
 - 保留兩年。超過兩年的紀錄由系統於啟動時清除；兩年內的紀錄資料庫層禁止刪除。
@@ -385,7 +377,6 @@ hr-homework/
 
 | 項目 | 何時必須完成 | 說明 |
 |---|---|---|
-| 永久刪除時同時刪除 `.eml` 與附件檔案 | 必須：P05 永久刪除功能完成前 | 資料庫級聯只刪列，磁碟上的檔案要另外刪除，並寫入存取紀錄 |
 | 反向代理傳遞 `X-Forwarded-For`，uvicorn 信任代理 | 必須：部署到 Nginx 之前 | 否則所有使用者共用同一 IP，登入 IP 限制會互相影響。uvicorn 需加 `--proxy-headers --forwarded-allow-ips=<代理位址>` |
 | 存取日誌不記錄 query string | 必須：部署之前 | 搜尋關鍵字與個資可能出現在網址中 |
 | `data/app.db` 權限設為 600；磁碟與備份加密 | 必須：放入真實資料之前 | 資料庫含所有履歷 |
@@ -460,7 +451,7 @@ hr-homework/
 | `access_logs` | 存取紀錄 | `occurred_at`、`action`、`user_id`、`target_type`、`target_id`、`ip` | `user_id` | 只能新增；保留兩年 |
 | `jobs` | 職缺 | `title`（唯一，1–50 字）、`department_id`、`team_id`、`recruiter_id`、`hiring_manager_id`、`is_open` | `department_id`、`team_id`、`recruiter_id`、`hiring_manager_id` | `recruiter_id` 須為啟用中的招募專員；`hiring_manager_id` 須為啟用中的用人主管；組別須屬於職缺的部門 |
 | `job_aliases` | 平台職缺名稱對照 | `job_id`、`source`、`platform_title`（原文）、`normalized_title` | `job_id` → jobs（刪除職缺時一併刪除） | `(source, platform_title)` 唯一；`normalized_title` 依第 22.4 節產生 |
-| `resumes` | 履歷 | `job_id`（NULL = 待指派）、`suggested_job_id`、`job_assigned_by`、`job_assigned_at`、`status`、`archived_at`、`archive_reason`、`archived_by`、`is_read`、`parse_failed`、`needs_manual_fill`、`completeness`、`source`、`platform_title`、`received_at`、`imported_by`、`imported_at`、`updated_by`、`duplicate_of`，以及規格書第 7 節的解析欄位 | `job_id`、`suggested_job_id`、`archived_by`、`updated_by`、`imported_by`、`job_assigned_by`、`duplicate_of` | 封存為獨立旗標，不改狀態；已封存不可改狀態；`job_id` 為 NULL 即待指派 |
+| `resumes` | 履歷 | `job_id`（NULL = 待指派）、`suggested_job_id`、`job_assigned_by`、`job_assigned_at`、`match_result`、`stage`、`closed_at`、`close_reason`、`closed_by`、`pre_close_match_result`、`pre_close_stage`、`is_read`、`parse_failed`、`needs_manual_fill`、`completeness`、`source`、`platform_title`、`received_at`、`imported_by`、`imported_at`、`updated_by`、`duplicate_of`，以及規格書第 7 節的解析欄位 | `job_id`、`suggested_job_id`、`closed_by`、`updated_by`、`imported_by`、`job_assigned_by`、`duplicate_of` | 結案為獨立旗標（不是流程階段）；已結案不可改流程；`job_id` 為 NULL 即待指派 |
 | `emails` | 信件（應徵與追問） | `resume_id`、`kind`、`message_id`（唯一）、`subject`、`sender`、`body_text`、`body_html`、`raw_path`、`received_at` | `resume_id` | 追問信進來時履歷改回未讀 |
 | `attachments` | 附件 | `email_id`、`file_name`、`file_path`、`file_size` | `email_id` | 單檔 10 MB；只能 PDF 或 DOCX；經需登入的 API 下載 |
 | `notes` | 備註 | `resume_id`、`author_id`、`content`（1–500 字） | `resume_id`、`author_id` | 不可編輯、刪除 |
@@ -476,10 +467,10 @@ hr-homework/
 | 角色 | `admin`（系統管理員）、`recruiter`（招募專員）、`manager`（用人主管） |
 | 履歷狀態 | 待篩選、面試中、未錄取、已錄取 |
 | 應徵來源 | A 人力銀行、B 人力銀行、C 打工平台、D 人才網、內推、自行投遞 |
-| 封存原因 | 不符資格、已錄取、已婉拒、重複投遞、非應徵信、其他 |
+| 結案原因 | 已錄取、未錄取、未回覆、求職者婉拒、不符資格、非應徵信、已轉介、其他 |
 | Session 撤銷原因 | 登出、閒置逾時、停用、重設密碼 |
-| 履歷歷程事件 | 建立、狀態變更、封存、還原、指派 |
-| 存取紀錄動作 | 見 schema（登入、登出、閒置登出、查看詳情、下載附件、匯出、封存、還原、永久刪除、指派職缺、帳號新增／編輯／停用、重設密碼、解除鎖定） |
+| 履歷歷程事件 | 建立、流程變更、人工審核、結案、還原、指派 |
+| 存取紀錄動作 | 見 schema（登入、登出、閒置登出、查看詳情、下載附件、匯出、結案、還原、指派職缺、帳號新增／編輯／停用、重設密碼、解除鎖定） |
 
 ### 22.4 職缺名稱比對（平台名稱不同時）
 
@@ -511,7 +502,7 @@ hr-homework/
 - 仍負責職缺的招募專員、仍是職缺用人主管的主管，不可停用或改角色。
 - 至少保留一位啟用中的系統管理員。
 - 停用與重設密碼會撤銷該帳號所有 Session。
-- 履歷狀態轉換、封存後不可改狀態、存取紀錄不可修改或刪除（保留期內）。
+- 履歷流程轉換、已結案後不可改流程、存取紀錄不可修改或刪除（保留期內）。
 
 ## 23. 權限管理現況檢查（與目前規則比對）
 
@@ -525,7 +516,7 @@ hr-homework/
 | 職缺與負責人（P07） | 只有系統管理員 | API 與畫面已實作 | ✓ |
 | 履歷列表與詳情 | 系統管理員全部；招募專員負責職缺；用人主管看自己是用人主管的職缺（唯讀） | 範圍過濾已實作（`core/permissions.py` 的 `resume_scope`，列表與詳情共用） | 已決定 |
 | 待指派佇列 | 人資（系統管理員、招募專員）可看與指派；用人主管看不到 | 已實作（`GET /api/pending-assignments`，`resume_visible` 規則） | ✓（與舊規格「招募看不到未分類」不同，已決定） |
-| 指派職缺 | 人資（系統管理員、招募專員）可指派任何職缺；已對應的履歷可改派 | API 已實作（`POST /api/resumes/{id}/assign-job`）；已封存不可指派；可勾選記住別名 | ✓（招募專員可指派給他人負責的職缺，已決定） |
+| 指派職缺 | 人資（系統管理員、招募專員）可指派任何職缺；已對應的履歷可改派 | API 已實作（`POST /api/resumes/{id}/assign-job`）；已結案不可指派；可勾選記住別名 | ✓（招募專員可指派給他人負責的職缺，已決定） |
 | 組別管理 | 建議只有系統管理員 | 資料表與查詢清單已就緒（`GET /api/lookup/teams`），管理畫面尚未實作 | 待實作（待確認權限） |
 | 部門與組別停用 | 停用後不可再指派；既有關聯保留 | 部門已實作；組別觸發器已實作 | ✓（組別畫面待做） |
 | 存取紀錄查詢 | MVP 不做查詢頁 | 後端寫入已實作 | ✓ |
@@ -542,8 +533,8 @@ hr-homework/
 
 ### 23.2 角色定位
 
-- **系統管理員（admin）**：系統維運與主管理權限，管理帳號、部門、組別、職缺；資料範圍為全部。已知風險：系統管理員能看到全部個資，且能永久刪除。建議由人資主管擔任，或另行確認是否要把「系統維運」與「看履歷內容」分開（尚未決定）。
-- **招募專員（recruiter）**：即人資招募人員（HR），負責自己的職缺，並可指派待指派履歷。資料範圍為負責職缺，不能永久刪除、不能管理帳號。
+- **系統管理員（admin）**：系統維運與主管理權限，管理帳號、部門、組別、職缺；資料範圍為全部。已知風險：系統管理員能看到全部個資。建議由人資主管擔任，或另行確認是否要把「系統維運」與「看履歷內容」分開（尚未決定）。
+- **招募專員（recruiter）**：即人資招募人員（HR），負責自己的職缺，並可指派待指派履歷。資料範圍為負責職缺，不能管理帳號。
 - **用人主管（manager）**：只看自己是用人主管的職缺的履歷，全部唯讀，不能指派或查看待指派。
 
 ## 24. 開發種子資料
