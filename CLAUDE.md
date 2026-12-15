@@ -4,7 +4,7 @@
 
 ## 專案概況
 
-- 功能：自動收信、解析履歷，HR 篩選後轉寄用人主管，並產出週報。
+- 功能：自動收信、解析履歷，HR 篩選履歷、管理職缺，並產出週報。
 - 系統含大量個資，任何改動都要先想清楚權限與紀錄。
 - 前端：React 18、Vite、TypeScript（strict，不用 `any`）、Ant Design、TanStack Query。
 - 後端：FastAPI、SQLite（基準 `backend/schema.sql` v2）、bcrypt。
