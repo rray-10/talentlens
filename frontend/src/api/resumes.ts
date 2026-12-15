@@ -292,7 +292,7 @@ export interface ResumeAttachment {
 }
 
 export interface StatusHistoryEntry {
-  event: '建立' | '流程變更' | '配對判定' | '人工審核' | '結案' | '還原' | '指派' | '聯繫求職者' | '轉介';
+  event: '建立' | '流程變更' | '配對判定' | '人工審核' | '結案' | '還原' | '指派' | '聯繫求職者' | '轉介' | '編輯';
   source: '手動' | '批次' | '系統';
   /** null = 系統 */
   operator: string | null;
