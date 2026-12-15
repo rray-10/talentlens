@@ -9,7 +9,7 @@
 
 ## 1. 系統說明
 
-系統自動收取招募信箱的應徵信、解析履歷；HR 在後台篩選後轉寄用人主管；週報由系統自動產出。
+系統自動收取招募信箱的應徵信、解析履歷；HR 在後台篩選履歷；週報由系統自動產出。
 
 ## 2. MVP 範圍
 
@@ -17,7 +17,6 @@
 |---|---|---|
 | M1 登入／登出 | 帳密登入、登出、閒置登出、登入鎖定（見第 17 節） | 要做 |
 | M2 履歷管理 | 收信、解析、列表、搜尋篩選、詳情、狀態、批次操作 | 要做 |
-| M3 信件轉寄 | 選用人主管、預覽、寄出 | 要做 |
 | M4 已封存履歷 | 封存、查看、還原、永久刪除（僅管理員） | 要做 |
 | M5 首頁儀表板 | 卡片、趨勢、週報、匯出 PDF | 要做 |
 | M6 權限管理 | 帳號管理（P06）、職缺與負責人（P07） | 要做（兩個分頁） |
@@ -66,7 +65,7 @@ hr-homework/
 │   ├── features/
 │   │   ├── auth/                  登入、登出、目前使用者
 │   │   ├── importer/              收信與解析
-│   │   ├── resumes/               列表、詳情、狀態、轉寄、封存、還原、刪除
+│   │   ├── resumes/               列表、詳情、狀態、封存、還原、刪除
 │   │   ├── dashboard/             首頁統計、週報、PDF
 │   │   ├── accounts/              帳號管理（P06）
 │   │   └── jobs/                  職缺與平台職缺名稱對照
@@ -118,7 +117,6 @@ hr-homework/
 | 履歷列表與詳情 | 全部 | 負責職缺 | 自己是用人主管的職缺（唯讀） |
 | 下載附件 | ✓ | ✓ | 自己是用人主管的職缺 |
 | 變更狀態、加備註 | ✓ | ✓ | — |
-| 轉寄給用人主管 | ✓ | ✓ | — |
 | 封存、還原 | ✓ | ✓ | — |
 | 永久刪除 | ✓ | — | — |
 | 職缺與負責人 | ✓ | — | — |
@@ -167,7 +165,7 @@ hr-homework/
 - 不可見的選單直接不渲染，不用停用（disabled）顯示。
 - 權限管理有兩個分頁（Tabs）：「帳號」（`/admin/accounts`）、「職缺與負責人」（`/admin/jobs`）。點選單預設進「帳號」。
 - 表單有未儲存內容時切換分頁，先問「放棄未儲存的修改？」。
-- 用人主管只會看到「履歷」，範圍為自己是用人主管的職缺的履歷（唯讀）。轉寄功能已移除，因此不再以轉寄紀錄決定可見範圍。
+- 用人主管只會看到「履歷」，範圍為自己是用人主管的職缺的履歷（唯讀）。
 
 ### 落地與跳轉規則（`app/homePath.ts`）
 
@@ -212,13 +210,12 @@ hr-homework/
 
 | 目前狀態 | 進入方式 | 下拉選單可選 |
 |---|---|---|
-| 待篩選 | 收信後系統自動建立 | 未錄取（「已轉寄主管」只能經轉寄產生） |
-| 已轉寄主管 | 轉寄成功後自動變更 | 面試中、未錄取 |
+| 待篩選 | 收信後系統自動建立 | 面試中、未錄取 |
 | 面試中 | HR 手動 | 已錄取、未錄取 |
 | 已錄取 | HR 手動 | 無（結案，可封存） |
 | 未錄取 | HR 手動 | 無（結案，可封存） |
 
-- 任何狀態都可封存；已轉寄主管的履歷可再轉寄給其他主管。
+- 任何狀態都可封存。
 - 後端驗證狀態轉換是否合法，不合法回 400。前端選單只是體驗。
 
 ### 共用常數（`lib/constants.ts`）
@@ -246,8 +243,6 @@ hr-homework/
 
 | 彈窗 | 放在 | 使用頁面 | 負責模組 |
 |---|---|---|---|
-| 轉寄（收件人、主旨、內文、附件） | `features/resumes/ForwardModal.tsx` | P03、P04 | 阿圭 |
-| 轉寄確認 | `features/resumes/ForwardConfirmModal.tsx` | P04 | 阿圭 |
 | 封存原因 | `features/resumes/ArchiveModal.tsx`（內部用 `ReasonModal`） | P03、P04 | 阿崴 |
 | 永久刪除確認 | `features/resumes/PermanentDeleteModal.tsx` | P05 | 欣芮 |
 | 職缺表單（含平台職缺名稱對照） | `features/admin/jobs/JobForm.tsx` | P07 | 欣芮 |
@@ -267,7 +262,6 @@ hr-homework/
 | 閒置登出 | 做 | 做（30 分鐘，不跳提醒） | — |
 | 403 行為 | 導向 `/403` | 保留原網址顯示 P09 | — |
 | 登入落點 | US-01 寫「履歷列表」 | admin、recruiter 到 `/`，manager 到 `/resumes` | 修正 US-01 文字 |
-| 轉寄後狀態 | 未定義 | 只有「待篩選」時改為「已轉寄主管」；其他狀態只記轉寄紀錄 | 待 PM 確認 |
 | 週報「收到履歷數」 | 未定義 | 不含系統自動封存的非應徵信 | 待 PM 確認 |
 | recruiter 打開他人職缺的履歷 | 規格寫 403 | 依規格回 403；若要不透露編號存在則改 404，前後端需一致 | 待 PM 確認 |
 | 平台職缺名稱對照變更 | 未定義 | 儲存時重新比對「待指派」履歷（不再歸類「未分類」） | 待 PM 確認 |
@@ -286,7 +280,7 @@ hr-homework/
 |---|---|---|
 | 欣芮 | 平台底層、登入與權限、存取紀錄、帳號管理、職缺與負責人、P00、P01、P05 頁面、永久刪除、P06、P07、P09、P10、部署 | `backend/db.py`、`backend/migrations/`、`backend/core/`、`backend/features/auth/`、`backend/features/accounts/`、`backend/features/jobs/`、`frontend/src/auth/`、`frontend/src/layout/`、`frontend/src/app/`、`frontend/src/components/`、`frontend/src/pages/login/`、`frontend/src/pages/archived/`、`frontend/src/pages/admin/`、`frontend/src/pages/forbidden/`、`frontend/src/pages/not-found/`、`frontend/src/features/admin/` |
 | 阿崴 | 履歷列表與詳情、封存與還原（API、封存原因彈窗、P03／P04 封存鈕） | `backend/features/resumes/`、`frontend/src/pages/resumes/`、`frontend/src/pages/resume-detail/`、`frontend/src/features/resumes/`（封存相關） |
-| 阿圭 | 首頁儀表板、轉寄、轉寄紀錄、週報、PDF、PM | `backend/features/dashboard/`、`frontend/src/pages/dashboard/`、`frontend/src/features/resumes/`（轉寄相關，資料夾待確認） |
+| 阿圭 | 首頁儀表板、週報、PDF、PM | `backend/features/dashboard/`、`frontend/src/pages/dashboard/` |
 | Aiden | 收信、解析、匯入信件 | `backend/features/importer/`、P03 匯入彈窗 |
 
 實際人員名單以 PM 的分工表為準。上表若與分工表不同，以分工表為準。
@@ -325,7 +319,7 @@ hr-homework/
 
 - 已完成：版面、路由、選單、角色守門、共用元件與常數；登入與 Session（含閒置登出、登入鎖定、失效原因提示）；存取紀錄（保留兩年）；帳號管理（P06，含管理員重設密碼、解除鎖定、部門下拉選單）；SQLite schema v2 與 migration 0001–0003；前端改接 API。
 - 進行中（`feature/auth`，欣芮）：P07 職缺與負責人（後端與前端）。
-- 之後：轉寄收件人清單（阿圭使用 `GET /api/lookup/managers`）、履歷列表與詳情（阿崴）、首頁與轉寄（阿圭）、收信與匯入（Aiden）。
+- 之後：履歷列表與詳情（阿崴）、首頁與週報（阿圭）、收信與匯入（Aiden）。
 - 之後接真正 API 時，只改 `auth/authConfig.ts` 的 `AUTH_MODE` 與 `auth/authService.ts` 內部。
 - 尚未做：操作紀錄查詢頁（P08）、使用者自行改密碼、密碼找回。
 
@@ -363,7 +357,7 @@ hr-homework/
 
 - Session 保留：已撤銷或最後活動超過 7 天的 Session 會於啟動時清除（`purge_expired_sessions`）。保留期間內仍可顯示閒置登出等提示。
 
-### 17.4 部門、登入失效提示與轉寄清單
+### 17.4 部門與登入失效提示
 
 - **部門是固定清單**，存於 `departments` 表，`users.department_id` 與 `jobs.department_id` 為外鍵（migration 0004）。用人主管與職缺都只能從清單中選擇；停用的部門不能再指派。新增部門以新的 migration 加入，不開放一般介面新增。
 - **登入失效提示**：Session 被撤銷時，後端依原因回傳錯誤碼，登入頁顯示對應文字。
@@ -371,7 +365,6 @@ hr-homework/
   - 管理員重設密碼（`SESSION_PASSWORD_RESET`）：「密碼已被重設，請使用新密碼重新登入」
   - 帳號停用（`SESSION_DISABLED`）：「此帳號已停用，請聯絡系統管理員」
   - 其他撤銷原因回到一般的「請重新登入」，不顯示額外提示。
-- **轉寄收件人清單**：`GET /api/lookup/managers` 只給系統管理員與招募專員，回傳啟用中的用人主管（姓名、部門）。用人主管本身回 403。停用的主管不會出現在清單中。
 
 ## 18. 修改方式
 
@@ -433,7 +426,7 @@ hr-homework/
 ### 21.3 組織結構與用人主管
 
 - **兩層**：部門（固定清單）→ 組別（可選，屬於部門）。公司沒有組別時，組別表為空，職缺與主管只指定部門。
-- **人事歸屬與用人決定分開**：部門／組別決定人隸屬哪裡；**用人主管由每個職缺指定**（`jobs.hiring_manager_id`），轉寄的預設收件人是該職缺的用人主管，不從部門推測。這樣前端職缺的履歷不會因為同屬研發部而寄給後端主管。
+- **人事歸屬與用人決定分開**：部門／組別決定人隸屬哪裡；**用人主管由每個職缺指定**（`jobs.hiring_manager_id`），用人主管的可見範圍也依此決定，不從部門推測。這樣前端職缺的履歷不會因為同屬研發部而寄給後端主管。
 - 組別的建立與管理尚未設計畫面，待確認（見第 23 節）。
 
 ## 22. 資料表合約（v3）
@@ -465,7 +458,6 @@ hr-homework/
 | `attachments` | 附件 | `email_id`、`file_name`、`file_path`、`file_size` | `email_id` | 單檔 10 MB；只能 PDF 或 DOCX；經需登入的 API 下載 |
 | `notes` | 備註 | `resume_id`、`author_id`、`content`（1–500 字） | `resume_id`、`author_id` | 不可編輯、刪除 |
 | `status_history` | 履歷歷程 | `resume_id`、`event`、`operator_id`、`old_status`、`new_status`、`note` | `resume_id`、`operator_id` | 由觸發器產生；`operator_id` 為 NULL 表示系統 |
-| `forwards` | 轉寄紀錄 | `batch_id`、`resume_id`、`sender_id`、`recipient_id`、`subject`、`body`、`include_attachment`、`result`、`error_message` | `resume_id`、`sender_id`、`recipient_id` | 收件人必須是啟用中的用人主管；一位收件人一列 |
 | `processed_messages` | 收信去重與重試 | `message_id`（主鍵）、`kind`、`resume_id`、`via`、`imported_by`、`retry_count`、`last_error` | `resume_id`、`imported_by` | 所有信件（含非應徵信）都記錄；重試最多 3 次 |
 | `resume_field_edits` | 解析欄位修改紀錄（P1） | `resume_id`、`field`、`old_value`、`new_value`、`editor_id` | `resume_id`、`editor_id` | — |
 | `work_experiences`、`resume_skills`、`resume_languages` | 履歷的經歷、技能、語言 | 見 schema | `resume_id` | 隨履歷刪除 |
@@ -475,12 +467,11 @@ hr-homework/
 | 項目 | 值 |
 |---|---|
 | 角色 | `admin`（系統管理員）、`recruiter`（招募專員）、`manager`（用人主管） |
-| 履歷狀態 | 待篩選、已轉寄主管、面試中、未錄取、已錄取 |
+| 履歷狀態 | 待篩選、面試中、未錄取、已錄取 |
 | 應徵來源 | A 人力銀行、B 人力銀行、C 打工平台、D 人才網、內推、自行投遞 |
 | 封存原因 | 不符資格、已錄取、已婉拒、重複投遞、非應徵信、其他 |
 | Session 撤銷原因 | 登出、閒置逾時、停用、重設密碼 |
 | 履歷歷程事件 | 建立、狀態變更、封存、還原、指派 |
-| 轉寄結果 | 成功、失敗 |
 | 存取紀錄動作 | 見 schema（登入、登出、閒置登出、查看詳情、下載附件、匯出、封存、還原、永久刪除、指派職缺、帳號新增／編輯／停用、重設密碼、解除鎖定） |
 
 ### 22.4 職缺名稱比對（平台名稱不同時）
@@ -513,7 +504,6 @@ hr-homework/
 - 仍負責職缺的招募專員、仍是職缺用人主管的主管，不可停用或改角色。
 - 至少保留一位啟用中的系統管理員。
 - 停用與重設密碼會撤銷該帳號所有 Session。
-- 轉寄收件人必須是啟用中的用人主管。
 - 履歷狀態轉換、封存後不可改狀態、存取紀錄不可修改或刪除（保留期內）。
 
 ## 23. 權限管理現況檢查（與目前規則比對）
@@ -526,11 +516,9 @@ hr-homework/
 | 角色與部門即時生效 | 更換負責人或角色後不需重新登入 | 每次請求都從資料庫讀取角色與範圍 | ✓ |
 | 登入失效提示 | 閒置、密碼重設、停用各有提示 | 已實作 | ✓ |
 | 職缺與負責人（P07） | 只有系統管理員 | API 與畫面已實作 | ✓ |
-| 履歷列表與詳情 | 系統管理員全部；招募專員負責職缺；用人主管看自己是用人主管的職缺（唯讀） | 範圍過濾已實作（`core/permissions.py` 的 `resume_scope`，列表與詳情共用） | 已決定（轉寄移除後改為職缺用人主管） |
+| 履歷列表與詳情 | 系統管理員全部；招募專員負責職缺；用人主管看自己是用人主管的職缺（唯讀） | 範圍過濾已實作（`core/permissions.py` 的 `resume_scope`，列表與詳情共用） | 已決定 |
 | 待指派佇列 | 人資（系統管理員、招募專員）可看與指派；用人主管看不到 | 已實作（`GET /api/pending-assignments`，`resume_visible` 規則） | ✓（與舊規格「招募看不到未分類」不同，已決定） |
 | 指派職缺 | 人資（系統管理員、招募專員）可指派任何職缺；已對應的履歷可改派 | API 已實作（`POST /api/resumes/{id}/assign-job`）；已封存不可指派；可勾選記住別名 | ✓（招募專員可指派給他人負責的職缺，已決定） |
-| 轉寄收件人清單 | 只列啟用中的用人主管；系統管理員與招募專員可用 | 已實作（`GET /api/lookup/managers`） | ✓ |
-| 轉寄預設收件人 | 預設為職缺的用人主管 | 資料已就緒（`jobs.hiring_manager_id`），轉寄功能由阿圭實作 | 待實作（阿圭） |
 | 組別管理 | 建議只有系統管理員 | 資料表與查詢清單已就緒（`GET /api/lookup/teams`），管理畫面尚未實作 | 待實作（待確認權限） |
 | 部門與組別停用 | 停用後不可再指派；既有關聯保留 | 部門已實作；組別觸發器已實作 | ✓（組別畫面待做） |
 | 存取紀錄查詢 | MVP 不做查詢頁 | 後端寫入已實作 | ✓ |

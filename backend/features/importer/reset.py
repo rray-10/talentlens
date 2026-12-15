@@ -25,7 +25,6 @@ RESUME_TABLES = [
     "pending_followups",
     "status_history",
     "resume_field_edits",
-    "forwards",
     "notes",
     "resume_languages",
     "resume_skills",
