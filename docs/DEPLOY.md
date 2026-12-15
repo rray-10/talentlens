@@ -111,7 +111,6 @@ CRON_TZ=Asia/Taipei
 - [ ] Nginx 日誌不記錄查詢字串
 - [ ] `data/app.db` 權限為 600，備份已加密
 - [ ] 所有開發帳號（example.com、demo）已停用或刪除密碼；系統管理員密碼已更換
-- [ ] 永久刪除會同時刪除附件與 `.eml` 檔案（履歷功能完成後確認）
 - [ ] 部門清單、履歷保存期限已由 PM 確認
 - [ ] 前端以 `npm run build` 產生 dist，並在正式網址實際登入測試
 - [ ] 收信信箱已設定（`TL_MAILBOX`），`sync --dry-run` 成功，每日 09:00 排程已建立

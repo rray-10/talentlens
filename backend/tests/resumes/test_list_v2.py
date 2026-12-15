@@ -29,14 +29,14 @@ def test_default_list_hides_closed_and_old_resumes(client, add_resume, conn):
     assert everything["total"] == 3
 
 
-def test_closed_endpoint_lists_only_closed(client, add_resume, conn):
+def test_closed_mode_lists_only_closed(client, add_resume, conn):
     add_resume(received_at=_days_ago(5), match_result="待確認")
     closed_id = add_resume(
         received_at=_days_ago(6), match_result="不符合", closed_at=_days_ago(1),
         close_reason="非應徵信", closed_by=ADMIN, pre_close_match_result="不符合",
     )
     conn.commit()
-    body = client.get("/api/resumes/archived", headers=as_user(ADMIN)).json()
+    body = client.get("/api/resumes?closed=only", headers=as_user(ADMIN)).json()
     assert [i["id"] for i in body["items"]] == [closed_id]
     assert body["items"][0]["close_reason"] == "非應徵信"
 

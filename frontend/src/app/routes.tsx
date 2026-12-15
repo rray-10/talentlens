@@ -9,7 +9,6 @@ import { AdminAccountsPage } from '../pages/admin/accounts';
 import { AdminHistoryPage } from '../pages/admin/history';
 import { AdminJobsPage } from '../pages/admin/jobs';
 import { DevParseLogPage } from '../pages/dev/parse-log'; // DEV-PARSE-LOG 開發用（上線前移除）
-import { ArchivedPage } from '../pages/archived';
 import { DashboardPage } from '../pages/dashboard';
 import { ForbiddenPage } from '../pages/forbidden';
 import { LoginPage } from '../pages/login';
@@ -59,10 +58,6 @@ export const router = createBrowserRouter([
       {
         path: getRoute('resumeDetail').path,
         element: guarded('resumeDetail', <ResumeDetailPage />),
-      },
-      {
-        path: getRoute('archived').path,
-        element: guarded('archived', <ArchivedPage />),
       },
       {
         // DEV-PARSE-LOG 開發用（上線前移除）

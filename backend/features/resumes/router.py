@@ -179,32 +179,6 @@ def list_resumes(
     }
 
 
-@router.get("/archived")
-def list_archived(
-    user: Annotated[CurrentUser, Depends(get_current_user)],
-    query: Annotated[ListQuery, Depends(list_query)],
-    page: Annotated[int, Query(ge=1)] = 1,
-) -> dict[str, object]:
-    """已結案履歷列表（取代原 P05 已封存頁；只列 closed_at 有值者，不套用近三個月的預設範圍）。
-    資料範圍與 P03 相同；用人主管 403。
-
-    注意：此路由要寫在 /{resume_id} 之前，否則會被當成履歷 id。
-    """
-    if user.role not in ("admin", "recruiter"):
-        raise _forbidden()
-    filters = replace(query.filters, closed="only", since=None)
-    with closing(db.get_conn()) as conn:
-        result = repo.list_resumes(
-            conn, user, filters, sort=query.sort, order=query.order, page=page
-        )
-    return {
-        "items": result.items,
-        "total": result.total,
-        "page": result.page,
-        "page_size": result.page_size,
-    }
-
-
 @router.get("/export.xlsx")
 def export_resumes(
     request: Request,
