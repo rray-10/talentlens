@@ -23,3 +23,5 @@ data/.mailbox_sync.lock
 # AI prompt（只留本機，不進版控）
 docs/PROMPT_SKELETON.md
 
+# 職缺說明與內部訪談資料（不進版控）
+data/job-description/
