@@ -1,5 +1,5 @@
 // 示範版登入按鈕（僅供測試用）：點選後自動填入示範帳號與密碼，並走正式的登入流程送出。
-// 只有後端 /api/demo/status 回 enabled=true 時才顯示。
+// 只有後端 /api/demo/status 的 loginButtons 為 true（TL_MODE=demo）時才顯示。
 import { useEffect, useState } from 'react';
 import { Button, Card, Space, Typography } from 'antd';
 import { apiRequest } from '../../api/client';
@@ -14,9 +14,9 @@ export function DemoLoginButtons({ onPick }: DemoLoginButtonsProps) {
 
   useEffect(() => {
     let active = true;
-    apiRequest<{ enabled: boolean }>('/demo/status')
+    apiRequest<{ loginButtons: boolean }>('/demo/status')
       .then((result) => {
-        if (active) setEnabled(result.enabled);
+        if (active) setEnabled(result.loginButtons);
       })
       .catch(() => {
         if (active) setEnabled(false);

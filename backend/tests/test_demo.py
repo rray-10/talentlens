@@ -13,7 +13,7 @@ from backend.features.demo.guard import ensure_account_editable
 
 @pytest.fixture
 def demo_client(db_path, monkeypatch):
-    monkeypatch.setenv("TL_DEMO_MODE", "1")
+    monkeypatch.setenv("TL_MODE", "demo")
     monkeypatch.setenv("TL_DEMO_RESET_TOKEN", "test-reset-token")
     return TestClient(create_app(db_path=db_path, cookie_secure=False))
 
@@ -26,19 +26,32 @@ def _user_id(db_path, email):
         conn.close()
 
 
-def test_normal_mode_reports_disabled_and_hides_reset(db_path, monkeypatch):
-    monkeypatch.delenv("TL_DEMO_MODE", raising=False)
+def test_company_mode_is_default_and_has_no_demo_features(db_path, monkeypatch):
+    monkeypatch.delenv("TL_MODE", raising=False)
     client = TestClient(create_app(db_path=db_path, cookie_secure=False))
-    assert client.get("/api/demo/status").json() == {"enabled": False}
+    assert client.get("/api/demo/status").json() == {"mode": "company", "demo": False, "loginButtons": False}
     assert client.post("/api/demo/reset").status_code == 404
     assert get_conn(db_path).execute("SELECT COUNT(*) FROM users WHERE email LIKE '%@demo.local'").fetchone()[0] == 0
 
 
 def test_demo_mode_seeds_on_startup_and_demo_accounts_login_with_fixed_password(demo_client, db_path):
-    assert demo_client.get("/api/demo/status").json() == {"enabled": True}
+    assert demo_client.get("/api/demo/status").json() == {"mode": "demo", "demo": True, "loginButtons": True}
     response = demo_client.post("/api/auth/login", json={"email": "recruiter@demo.local", "password": DEMO_PASSWORD})
     assert response.status_code == 200
     assert demo_client.get("/api/auth/me").status_code == 200
+
+
+def test_presentation_mode_has_demo_data_but_no_login_buttons(db_path, monkeypatch):
+    monkeypatch.setenv("TL_MODE", "presentation")
+    client = TestClient(create_app(db_path=db_path, cookie_secure=False))
+    assert client.get("/api/demo/status").json() == {"mode": "presentation", "demo": True, "loginButtons": False}
+    assert client.post("/api/auth/login", json={"email": "manager.sales@demo.local", "password": DEMO_PASSWORD}).status_code == 200
+
+
+def test_invalid_mode_stops_startup(db_path, monkeypatch):
+    monkeypatch.setenv("TL_MODE", "public")
+    with pytest.raises(RuntimeError):
+        create_app(db_path=db_path, cookie_secure=False)
 
 
 def test_demo_accounts_cannot_be_changed(demo_client, db_path):

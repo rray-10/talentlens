@@ -110,25 +110,61 @@ CRON_TZ=Asia/Taipei
 - [ ] `TL_COOKIE_SECURE` 為 1（或未設定）
 - [ ] Nginx 日誌不記錄查詢字串
 - [ ] `data/app.db` 權限為 600，備份已加密
-- [ ] 地端版**不設定** `TL_DEMO_MODE`（示範帳號與示範按鈕都不會出現）
+- [ ] 公司版 `TL_MODE` 為 `company`（或不設定）：示範帳號與示範按鈕都不會出現
 - [ ] 系統管理員由伺服器本機建立（`features.accounts.seed`），密碼只顯示一次
 - [ ] 永久刪除會同時刪除附件與 `.eml` 檔案（履歷功能完成後確認）
 - [ ] 部門清單、履歷保存期限已由 PM 確認
 - [ ] 前端以 `npm run build` 產生 dist，並在正式網址實際登入測試
 - [ ] 收信信箱已設定（`TL_MAILBOX`），`sync --dry-run` 成功，每日 09:00 排程已建立
 
-## 7. 示範版（公開，Render）與地端版的分流
+## 7. 執行模式（TL_MODE）
 
-同一份程式碼與同一個 Dockerfile，只靠環境變數區分：
+同一份程式碼、同一個 Dockerfile，靠環境變數 `TL_MODE` 切換：
 
-| 環境變數 | 示範版（Render） | 地端版（企業） |
+| `TL_MODE` | 用途 | 示範帳號 | 登入頁按鈕 | 每日重置 | 匯入／匯出 |
+|---|---|---|---|---|---|
+| `company`（預設） | 公司版（地端） | 無 | 無 | 404 | 開放 |
+| `demo` | 公開示範版（Render，作品集） | `@demo.local`，固定密碼 | 五個示範帳號按鈕 | 可用 | 停用 |
+| `presentation` | 發表版（Render，上台用） | `@demo.local`，固定密碼 | 無，手動輸入帳密 | 可用 | 停用 |
+
+- 示範帳號（`@demo.local`）：管理員、招募專員、三位用人主管（研發、業務、行政）。固定密碼 `demo-admin2026`，不可改密碼、停用、改名、改角色（403），每次啟動與重置會還原密碼。
+- 五個示範帳號看到的範圍不同：管理員與招募專員看全部履歷；三位主管各自只看自己負責的職缺。
+- 示範類模式啟動時，若資料庫沒有種子資料會自動寫入；`POST /api/demo/reset` 可清空後重新寫入。
+- `TL_MODE` 設成其他值時，程式啟動就會停止。
+
+### 環境變數
+
+| 變數 | `company`（地端） | `demo` / `presentation`（Render） |
 |---|---|---|
-| `TL_DEMO_MODE` | `1` | 不設定 |
-| `TL_DEMO_RESET_TOKEN` | 設定（Secret），給每日重置用 | 不設定 |
-| `TL_COOKIE_SECURE` | `1` | `1`（http 測試才設 `0`） |
-| `TL_MAILBOX` | 不設定 | 設定 |
+| `TL_MODE` | `company` 或不設定 | `demo` 或 `presentation` |
+| `TL_COOKIE_SECURE` | `1` | `1` |
+| `TL_DEMO_RESET_TOKEN` | 不設定 | 設定為 Secret（每日重置用） |
+| `TL_MAILBOX` | 設定（真實信箱） | 不設定 |
 | `TL_DEV_PARSE_LOG` | 不設定 | 不設定 |
 
-- 示範模式：啟動時若沒有種子資料會自動寫入；示範帳號（`@demo.local`）固定密碼、不可修改；匯入與匯出停用；登入頁顯示示範按鈕。
-- 每日重置：`POST /api/demo/reset`，標頭 `X-Demo-Reset-Token: <TL_DEMO_RESET_TOKEN>`，清空履歷、歷史、職缺後重新寫入種子資料。排程可用 GitHub Actions 或 Render Cron Job 每日呼叫。
-- 地端版的 Docker 執行方式：`docker run -p 8000:8000 -v <資料夾>:/app/data --env-file .env <映像>`，資料留在該資料夾。
+### 地端（公司版）
+
+```bash
+docker build -t talentlens .
+docker run -p 8000:8000 -e TL_COOKIE_SECURE=1 -v "<資料夾>:/app/data" talentlens
+```
+
+第一個管理員由伺服器本機建立（密碼隨機、只顯示一次）：
+
+```bash
+.venv/bin/python -m backend.features.accounts.seed --name 管理員 --email 信箱
+```
+
+其他人員登入後由管理員在「權限管理 → 帳號」新增。
+
+### Render（示範版與發表版）
+
+1. 在 Render 建立 Web Service，來源為 GitHub 倉庫，分支選擇要部署的分支，Runtime 選 Docker。
+2. 環境變數：`TL_MODE`（`demo` 或 `presentation`）、`TL_COOKIE_SECURE=1`、`TL_DEMO_RESET_TOKEN`（設為 Secret）。
+3. 每日重置：排程每天呼叫一次（例如 GitHub Actions 的 schedule）：
+   ```bash
+   curl -X POST -H "X-Demo-Reset-Token: $TL_DEMO_RESET_TOKEN" https://<網址>/api/demo/reset
+   ```
+4. Render 免費方案會在閒置後休眠，且檔案系統會在重新部署或重啟時清空；資料靠啟動種子與每日重置還原。
+
+示範版的 README 與作品集說明必須寫清楚：資料皆為虛構、會定期重置、示範帳號與密碼的用途。

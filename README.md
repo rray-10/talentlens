@@ -204,7 +204,14 @@ cd frontend && npm run build            # 型別檢查 + 打包
 
 ## 正式環境
 
-正式環境不使用 Vite 開發伺服器。建議由 Nginx 或同類反向代理在同一網域下提供前端靜態檔與 `/api`，並負責 HTTPS。部署步驟、uvicorn 與 Nginx 設定、上線前檢查清單見 [docs/DEPLOY.md](docs/DEPLOY.md)。
+正式環境不使用 Vite 開發伺服器，前端與後端由同一個 Docker 映像提供。同一份程式碼靠環境變數 `TL_MODE` 切換三種模式：`company`（公司版，預設）、`demo`（公開示範版，含示範登入按鈕）、`presentation`（發表版，手動輸入帳密）。
+
+```bash
+docker build -t talentlens .
+docker run -p 8000:8000 -e TL_COOKIE_SECURE=0 -e TL_MODE=demo -v "$PWD/data:/app/data" talentlens   # 本機測試；正式環境 TL_COOKIE_SECURE=1
+```
+
+部署步驟（Render、地端）、三種模式的差異、環境變數與上線前檢查清單見 [docs/DEPLOY.md](docs/DEPLOY.md)。示範版的資料皆為虛構，會定期重置。
 
 ## 協作規則
 
