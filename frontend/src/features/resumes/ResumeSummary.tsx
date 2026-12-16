@@ -7,13 +7,14 @@ function formatId(id: number): string {
   return String(id).padStart(4, '0');
 }
 
-/** 配對結果標籤；不符合且可轉介時再加一個「可轉介」標籤 */
-export function matchTag(result: MatchResult, referrable = false) {
+/** 配對結果標籤；可轉介時再加「可轉介」；符合且職缺已關閉時加「職缺已關閉」（A15，只標示，不改結果） */
+export function matchTag(result: MatchResult, referrable = false, jobClosed = false) {
   const color = result === '符合' ? 'green' : result === '不符合' ? 'red' : 'gold';
   return (
     <>
       <Tag color={color}>{result}</Tag>
       {referrable ? <Tag color="cyan">可轉介</Tag> : null}
+      {result === '符合' && jobClosed ? <Tag color="orange">職缺已關閉</Tag> : null}
     </>
   );
 }
@@ -38,7 +39,7 @@ export function ResumeSummary({ detail, search }: { detail: ResumeDetail; search
           </>
         ) : (
           <>
-            {matchTag(r.match_result, detail.referrable)}
+            {matchTag(r.match_result, detail.referrable, detail.job_closed)}
             {stageTag(r.stage)}
           </>
         )}

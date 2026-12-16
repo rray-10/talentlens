@@ -98,10 +98,13 @@ def load(path: Path = DB_PATH, resumes: int = 200, history: int = 300) -> Dict[s
                 job_context = []
                 for job in JOBS:
                     job_id = conn.execute("SELECT id FROM jobs WHERE title = ?", (job["title"],)).fetchone()[0]
-                    job_context.append({"id": job_id, "manager_id": _user_id(conn, job["manager"])})
+                    job_context.append({"id": job_id, "title": job["title"], "manager_id": _user_id(conn, job["manager"])})
                 written = add_resumes(conn, resumes, jobs=job_context, recruiter_id=recruiter_id)
                 from backend.seed.history import add_history_samples
                 history_rows = add_history_samples(conn, history)
+                from backend.seed.history import add_interview_samples
+
+                history_rows += add_interview_samples(conn)
                 # 職缺條件 → 判定引擎 → 依判定結果推進流程（與正式流程相同的規則）
                 from backend.features.jobs.conditions import store_conditions, validate
                 from backend.seed.dataset import CONDITIONS
@@ -117,13 +120,49 @@ def load(path: Path = DB_PATH, resumes: int = 200, history: int = 300) -> Dict[s
                 _, re_evaluated = store_conditions(conn, checked, "seed-conditions.xlsx", recruiter_id)
                 counts = advance_flows(conn)
                 conn.commit()
+                from backend.seed.activity import add_activity
+
+                activity = add_activity(conn, recruiter_id)
+                # 「行政專員」作為已關閉職缺，讓「職缺已關閉」標籤與篩選有資料可看（不影響履歷的判定結果）
+                conn.execute("UPDATE jobs SET is_open = 0 WHERE title = ?", ("行政專員",))
+                conn.commit()
                 report["created"].append(f"履歷：{written} 筆")
                 report["created"].append(f"歷史紀錄：{history_rows} 筆")
                 report["created"].append(f"職缺條件：{len(checked)} 列，判定 {re_evaluated} 筆履歷")
                 report["created"].append(f"流程：推進 {counts['流程推進']} 筆、結案 {counts['結案']} 筆")
+                report["created"].append(
+                    f"轉介：{activity['轉介']} 筆（聯繫 {activity['聯繫']} 筆、轉介成立 {activity['轉介成立']} 筆）"
+                )
+                report["created"].append(f"人工修改：{activity['人工修改']} 筆履歷")
+                report["created"].append("職缺：行政專員 已關閉（展示「職缺已關閉」）")
+                report["blacklist_hits"] = _blacklist_hits(conn)
+                report["distribution"] = _distribution(conn)
     finally:
         conn.close()
     return report
+
+
+def _blacklist_hits(conn) -> List[Dict[str, Any]]:
+    """種子履歷中比對到黑名單（Email 或手機相符）的履歷，供展示用。"""
+    rows = conn.execute(
+        "SELECT r.id, r.name, j.title AS job_title, r.match_result, r.closed_at FROM resumes r"
+        " LEFT JOIN jobs j ON j.id = r.job_id"
+        " WHERE r.parse_failed = 0 AND EXISTS (SELECT 1 FROM candidate_history h WHERE h.blacklisted = 1"
+        "   AND ((h.email IS NOT NULL AND h.email = r.email) OR (h.phone IS NOT NULL AND h.phone = r.phone)))"
+        " ORDER BY r.id"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _distribution(conn) -> Dict[str, int]:
+    """種子履歷的實際分布（以判定結果為準）。"""
+    out = {"履歷資料不完整": conn.execute(
+        "SELECT COUNT(*) FROM resumes WHERE parse_failed = 1 AND origin = '應徵'").fetchone()[0]}
+    for label in ("符合", "不符合", "待確認"):
+        out[label] = conn.execute(
+            "SELECT COUNT(*) FROM resumes WHERE parse_failed = 0 AND match_result = ? AND origin = '應徵'", (label,)
+        ).fetchone()[0]
+    return out
 
 
 def clear(path: Path = DB_PATH, full: bool = False) -> Dict[str, Any]:

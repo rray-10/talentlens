@@ -20,8 +20,21 @@ GIVEN = ["怡君", "志豪", "雅婷", "冠宇", "佳穎", "承恩", "宗翰", "
 SCHOOLS = [("國立臺灣大學", "資訊工程系"), ("國立中央大學", "資訊管理系"), ("國立臺灣科技大學", "設計系"),
            ("國立成功大學", "電機工程系"), ("輔仁大學", "大眾傳播系")]
 DEGREES = ["學士", "碩士"]
+# 完整性與比對用：各職缺的必要條件（與 dataset.CONDITIONS 相同），產生履歷時據此讓結果符合目標比例
+KEYWORDS = {"Java 後端工程師": ["Java"], "前端工程師": ["React", "TypeScript"], "行政專員": ["Excel"]}
+DEGREE_NEED = {"Java 後端工程師": "大學", "前端工程師": "大學", "系統分析師": "大學", "行政專員": "專科", "業務專員": "高中"}
+YEARS_NEED = {"系統分析師": 3}
+# 產生的時間範圍（展示用，含到 2026/12/18）
+START = datetime(2025, 7, 1, 8, 0, 0)
+END = datetime(2026, 12, 18, 18, 0, 0)
+# 結果比例：符合 60%、不符合 36%、不完整 4%（以履歷的判定結果為準，產生後會列出實際數字）
+MATCH_SHARE = 0.60
+NOMATCH_SHARE = 0.36
+# 待確認（展示人工審核）：系統分析師的年資留空，年資是必要條件，無法判定，所以結果為待確認
+PENDING_COUNT = 40
+PENDING_TITLE = "系統分析師"
 EXPERIENCE = [(0, "1年以下"), (1, "1~2年"), (3, "3~4年"), (5, "5~10年"), (10, "10年以上")]
-SKILLS = ["Java", "Spring Boot", "MySQL", "React", "TypeScript", "Figma", "Python", "Docker"]
+SKILLS = ["Java", "Spring Boot", "MySQL", "React", "TypeScript", "Figma", "Python", "Docker", "Excel", "Photoshop"]
 CITIES = ["台北市", "新北市", "桃園市", "台中市", "高雄市"]
 COMPANIES = ["○○科技", "△△資訊", "□□數位", "◇◇網路", "☆☆系統"]
 TITLES = ["後端工程師", "前端工程師", "UI 設計師", "軟體工程師", "資深工程師"]
@@ -52,6 +65,11 @@ def _tiny_pdf(text: str) -> bytes:
         out += f"{offset:010d} 00000 n \n".encode()
     out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return bytes(out)
+
+
+def _clamp(when: datetime) -> datetime:
+    """展示資料不超過 END（之後的日期會看起來像未來的紀錄）。"""
+    return min(when, END)
 
 
 def _add_deliveries(conn, rng: random.Random, resume_id: int, row: dict, received: datetime, name: str,
@@ -189,6 +207,58 @@ def _snapshot_older_versions(conn, resume_id: int) -> None:
         conn.execute("UPDATE resume_deliveries SET parsed_snapshot = ? WHERE id = ?", (snapshot, older["id"]))
 
 
+def _outcomes(rng: random.Random, count: int) -> list[str]:
+    """依比例精確分配目標結果（不是逐筆抽籤），再隨機打亂順序。待確認從符合中扣除。"""
+    incomplete = round(count * (1 - MATCH_SHARE - NOMATCH_SHARE))
+    nomatch = round(count * NOMATCH_SHARE)
+    pending = PENDING_COUNT
+    match = count - incomplete - nomatch - pending
+    outcomes = ["incomplete"] * incomplete + ["nomatch"] * nomatch + ["pending"] * pending + ["match"] * match
+    rng.shuffle(outcomes)
+    return outcomes
+
+
+def _plan(rng: random.Random, jobs: list, outcome: str) -> dict:
+    """決定一筆履歷的必要條件的值，讓配對引擎判定為目標結果（符合／不符合）。不完整者只回傳結果。"""
+    if outcome == "incomplete":
+        return {"outcome": "incomplete"}
+    if outcome == "pending":
+        job = next((j for j in jobs if j.get("title") == PENDING_TITLE), jobs[0])
+        skills = list(KEYWORDS.get(job.get("title", ""), [])) + rng.sample(SKILLS, 2)
+        return {"outcome": "pending", "job": job, "degree": rng.choice(DEGREES), "skills": skills[:3], "years": (None, None)}
+    # 不符合：業務專員的條件（高中以上）幾乎都會符合，改選其他職缺
+    pool = [j for j in jobs if outcome == "match" or j.get("title") != "業務專員"]
+    job = rng.choice(pool)
+    title = job.get("title", "")
+    keywords = KEYWORDS.get(title, [])
+    degree_need = DEGREE_NEED.get(title)
+    years_need = YEARS_NEED.get(title)
+    breaks = []
+    if outcome == "nomatch":
+        if degree_need:
+            breaks.append("degree")
+        if keywords:
+            breaks.append("skill")
+        if years_need:
+            breaks.append("years")
+        # 沒有必要條件可以改變的職缺（例如測試用的職缺）：只能產生符合
+        if not breaks:
+            outcome = "match"
+        else:
+            breaks = [rng.choice(breaks)]
+    degree = rng.choice(DEGREES)
+    if degree_need and "degree" in breaks:
+        degree = "高中職"
+    skill_pool = [x for x in SKILLS if x not in keywords] if "skill" in breaks else SKILLS
+    skills = list(keywords) if "skill" not in breaks and keywords else []
+    skills += rng.sample([x for x in skill_pool if x not in skills], 3 - len(skills))
+    if years_need is not None:
+        years = (0, "1年以下") if "years" in breaks else rng.choice([(3, "3~4年"), (5, "5~10年")])
+    else:
+        years = rng.choice(EXPERIENCE[1:])
+    return {"outcome": outcome, "job": job, "degree": degree, "skills": skills, "years": years}
+
+
 def add_resumes(
     conn,
     count: int,
@@ -196,20 +266,23 @@ def add_resumes(
     jobs: list,
     recruiter_id: int,
     seed: int = 42,
-    now: datetime = datetime(2026, 12, 7, 10, 0, 0),
+    now: datetime = END,
 ) -> int:
-    """寫入 count 筆履歷。jobs 為 [{"id": 職缺 id, "manager_id": 用人主管 id}, ...]。回傳寫入筆數。"""
+    """寫入 count 筆履歷。jobs 為 [{"id", "title", "manager_id"}, ...]。回傳寫入筆數。
+    收件時間平均分布在 START 到 now 之間；結果比例由 _plan 控制（真正的判定仍由配對引擎決定）。"""
     rng = random.Random(seed)
     written = 0
+    span = int((min(now, END) - START).total_seconds())
+    outcomes = _outcomes(rng, count)
     for i in range(count):
         written += 1
-        received = now - timedelta(minutes=rng.randint(0, 60 * 24 * 40))
+        plan = _plan(rng, jobs, outcomes[i])
+        received = START + timedelta(seconds=rng.randint(0, span))
         source = rng.choice(SOURCES)
-        parse_failed = rng.random() < 0.05
-        # 解析失敗：職缺對不到（待指派）
-        job_id = None if parse_failed or rng.random() < 0.08 else rng.choice(jobs)["id"]
+        parse_failed = plan["outcome"] == "incomplete"
+        job_id = None if parse_failed else plan["job"]["id"]
         school, major = rng.choice(SCHOOLS)
-        exp_min, exp_range = rng.choice(EXPERIENCE)
+        exp_min, exp_range = (0, None) if parse_failed else plan["years"]
         # 解析失敗指履歷內容讀不出來（附件、正文欄位），信件主旨與寄件人仍有姓名與信箱，所以姓名不留空
         name = rng.choice(SURNAMES) + rng.choice(GIVEN)
         row = {
@@ -227,11 +300,11 @@ def add_resumes(
             "email": f"dev{i + 1}@example.com",  # 解析失敗也保留寄件人信箱（真實信件一定有寄件人）
             "school": None if parse_failed else school,
             "major": None if parse_failed else major,
-            "degree": None if parse_failed else rng.choice(DEGREES),
+            "degree": None if parse_failed else plan["degree"],
             "work_type": rng.choice(WORK_TYPES),
-            "experience_range": None if parse_failed or rng.random() < 0.1 else exp_range,
+            "experience_range": exp_range,
         }
-        row["experience_min_years"] = exp_min if row["experience_range"] else None
+        row["experience_min_years"] = exp_min if exp_range else None
         cols = ", ".join(row)
         cur = conn.execute(f"INSERT INTO resumes ({cols}) VALUES ({', '.join('?' for _ in row)})", list(row.values()))
         resume_id = cur.lastrowid
@@ -242,7 +315,7 @@ def add_resumes(
         if not parse_failed:
             conn.executemany(
                 "INSERT INTO resume_skills (resume_id, skill) VALUES (?, ?)",
-                [(resume_id, s) for s in rng.sample(SKILLS, 3)],
+                [(resume_id, s) for s in plan["skills"]],
             )
     return written
 
@@ -282,7 +355,7 @@ def advance_flows(conn, seed: int = 42) -> dict[str, int]:
             continue
         # 錄取／未錄取：先到已安排面試，再結案
         _history(conn, row["id"], "流程變更", "待聯繫", "已安排面試", received + timedelta(days=1), recruiter)
-        closed_at = received + timedelta(days=3)
+        closed_at = _clamp(received + timedelta(days=3))
         reason = "已錄取" if target == "錄取" else "未錄取"
         conn.execute(
             "UPDATE resumes SET stage = ?, closed_at = ?, close_reason = ?, closed_by = ?, updated_by = ?,"
@@ -297,6 +370,7 @@ def advance_flows(conn, seed: int = 42) -> dict[str, int]:
 
 
 def _history(conn, resume_id: int, event: str, old, new, when: datetime, operator: int) -> None:
+    when = _clamp(when)
     conn.execute(
         "INSERT INTO status_history (resume_id, event, source, operator_id, old_value, new_value, changed_at)"
         " VALUES (?, ?, '手動', ?, ?, ?, ?)",
@@ -305,6 +379,7 @@ def _history(conn, resume_id: int, event: str, old, new, when: datetime, operato
 
 
 def _close(conn, resume_id: int, reason: str, when: datetime, operator: int, match: str, stage) -> None:
+    when = _clamp(when)
     conn.execute(
         "UPDATE resumes SET closed_at = ?, close_reason = ?, closed_by = ?, updated_by = ?,"
         " pre_close_match_result = ?, pre_close_stage = ? WHERE id = ?",

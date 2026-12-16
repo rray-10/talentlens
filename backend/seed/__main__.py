@@ -24,6 +24,15 @@ def main() -> None:
                 print(f"  新增 {label}")
             for label in report["existing"]:
                 print(f"  已存在 {label}")
+            if report.get("distribution"):
+                print("\n種子履歷的判定分布（應徵，含已結案）：")
+                for label, number in report["distribution"].items():
+                    print(f"  {label:<10} {number}")
+            if report.get("blacklist_hits"):
+                print("\n比對到黑名單的種子履歷（可用來展示）：")
+                for hit in report["blacklist_hits"]:
+                    status = "已結案" if hit["closed_at"] else hit["match_result"]
+                    print(f"  #{hit['id']:<6} {hit['name']:<8} 職缺：{hit['job_title'] or '待指派'}　狀態：{status}")
             if report["issued"]:
                 print("\n新建立帳號的初始密碼（只顯示這一次）：")
                 for role, email, password in report["issued"]:

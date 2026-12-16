@@ -12,7 +12,7 @@ export function FunnelChart({ title, counts }: { title: string; counts: FunnelCo
   const stages = [
     { label: '收到履歷', value: counts.received },
     { label: '符合', value: counts.matched },
-    { label: '面試中', value: counts.interview },
+    { label: '已安排面試', value: counts.interview },
     { label: '已錄取', value: counts.hired },
   ];
   const base = Math.max(1, counts.received);

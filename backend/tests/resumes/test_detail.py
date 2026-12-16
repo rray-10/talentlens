@@ -406,13 +406,14 @@ def test_note_permissions(client: TestClient, add_resume: ResumeFactory) -> None
 
 
 def test_missing_fields_follow_content_not_source() -> None:
-    # 待人工補填依實際內容判斷：欄位都有就不提示，不因為是自行投遞而提示
+    # 完整性（A10）：必要為姓名、最高學歷、應徵職缺；Email 與手機擇一。其他欄位不判斷
     from backend.features.resumes.detail import missing_fields
 
-    full = {"name": "郭欣妤", "phone": "0912", "email": "a@example.com", "school": "某大學", "degree": "學士", "major": "資工"}
-    assert missing_fields(full, [{"company": "A"}], ["Go"]) == []
-    assert missing_fields({**full, "phone": None, "major": ""}, [], ["Go"]) == ["手機", "科系", "工作經歷"]
-    assert missing_fields(full, [{"company": "A"}], []) == ["技能"]
+    full = {"name": "郭欣妤", "phone": "0912", "email": "a@example.com", "degree": "學士", "job_id": 1}
+    assert missing_fields(full) == []
+    assert missing_fields({**full, "phone": None, "email": None}) == ["Email 或手機"]
+    assert missing_fields({**full, "phone": None, "email": None, "degree": ""}) == ["最高學歷", "Email 或手機"]
+    assert missing_fields({**full, "job_id": None, "school": None, "major": ""}) == ["應徵職缺"]
 
 
 def test_neighbors_follow_include_closed_like_the_list(client: TestClient, add_resume: ResumeFactory) -> None:

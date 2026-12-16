@@ -46,7 +46,8 @@ def test_b_summary_notice_is_parsed_not_blank(conn: sqlite3.Connection) -> None:
     row = _resume(conn, result.resume_id)
     assert (row["name"], row["platform_title"], row["source"]) == ("吳承翰", "Java後端工程師", "111")
     assert result.job_id == 1
-    assert (row["completeness"], row["needs_manual_fill"], row["parse_failed"]) == ("部分", 1, 0)
+    # 摘要通知沒有學歷，最高學歷為必要欄位（A10）：標示履歷資料不完整，完整度留空
+    assert (row["completeness"], row["needs_manual_fill"], row["parse_failed"]) == (None, 1, 1)
     assert row["applied_at"] == "2026-10-03 00:00:00"
     assert row["experience_min_years"] is None  # 平台只寫總年資，不當成正職年資
     assert any("平台查看" in w for w in result.warnings)

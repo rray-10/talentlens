@@ -14,7 +14,7 @@ export type ResumeStage = '待聯繫' | '已聯繫' | '已安排面試' | '錄�
 export type ResumeOrigin = '應徵' | '轉介';
 export const MATCH_RESULT_OPTIONS = ['待確認', '符合', '不符合'] as const;
 /** 配對結果篩選：三個配對結果，加上可轉介（不符合且有其他開放職缺可以符合，列表上以「可轉介」標籤顯示） */
-export const MATCH_FILTER_OPTIONS = ['待確認', '符合', '不符合', '可轉介'] as const;
+export const MATCH_FILTER_OPTIONS = ['待確認', '符合', '不符合', '可轉介', '職缺已關閉'] as const;
 export type MatchFilter = (typeof MATCH_FILTER_OPTIONS)[number];
 export const RESUME_STAGE_OPTIONS = ['待聯繫', '已聯繫', '已安排面試', '錄取', '未錄取'] as const;
 import { apiDownload, apiRequest } from './client';
@@ -39,8 +39,10 @@ export interface ResumeListItem {
   experience_range: string | null;
   origin: ResumeOrigin;
   match_result: MatchResult;
-  /** 配對結果為「可轉介」（列表上顯示在不符合旁） */
+  /** 配對結果為「可轉介」（列表上顯示在配對結果旁） */
   referrable: boolean;
+  /** 所屬職缺已關閉（A15）；符合者會顯示「職缺已關閉」標籤 */
+  job_closed: boolean;
   stage: ResumeStage | null;
   closed_at: string | null;
   close_reason: string | null;
@@ -346,8 +348,10 @@ export interface ResumeDetail {
   history_check: HistoryCheck;
   /** 待人工補填的欄位名稱（依實際內容判斷，空白即列入）；空陣列代表不需要補填 */
   missing_fields: string[];
-  /** 配對結果為「可轉介」（不符合、未結案，且有其他開放職缺可以符合） */
+  /** 配對結果為「可轉介」（未結案，且有其他開放職缺可以符合；A12 所有結果都可轉介） */
   referrable: boolean;
+  /** 所屬職缺已關閉（A15） */
+  job_closed: boolean;
   /** 轉介來的履歷：原履歷；無權查看時 accessible 為 false，不給連結 */
   referred_from: ReferredFrom | null;
   work_experiences: WorkExperience[];
@@ -482,6 +486,20 @@ export function convertReferral(resumeId: number, referralId: number): Promise<{
 }
 
 /** 人工編輯履歷欄位：一次儲存，只送出有變動的欄位。結案後 409、無權限 403 */
+export interface AssignJobResult {
+  resume_id: number;
+  job_id: number;
+  job_title: string;
+  changed: boolean;
+  /** 同一人在該職缺已有履歷時併入既有履歷，這裡是原本的履歷 id */
+  merged_from?: number;
+}
+
+/** 指派應徵職缺（完整性齊全才會判定配對；同一人已有該職缺履歷者併入） */
+export function assignResumeJob(resumeId: number, jobId: number): Promise<AssignJobResult> {
+  return apiRequest<AssignJobResult>(`/resumes/${resumeId}/assign-job`, { method: 'POST', body: { job_id: jobId } });
+}
+
 export function saveResumeFields(resumeId: number, changes: Record<string, unknown>): Promise<{ changed: string[] }> {
   return apiRequest(`/resumes/${resumeId}/fields`, { method: 'PATCH', body: { changes } });
 }

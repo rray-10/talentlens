@@ -9,7 +9,7 @@ import { StatCards } from '../../features/dashboard/StatCards';
 import { TrendChart, type TrendControls, type TrendSeries } from '../../features/dashboard/TrendChart';
 import { addDays, compareRangeFor, rangeForPreset } from '../../features/dashboard/trend';
 import { WeeklyReport } from '../../features/dashboard/WeeklyReport';
-import { downloadReportPdf, getCards, getJobs, getReport, getTrendRange, type CompareSpec } from '../../features/dashboard/dashboardService';
+import { downloadReportExcel, downloadReportPdf, getCards, getJobs, getReport, getTrendRange, type CompareSpec } from '../../features/dashboard/dashboardService';
 import { lastWeekPeriod, taipeiToday, validatePeriod } from '../../features/dashboard/period';
 import type { Period } from '../../features/dashboard/types';
 
@@ -63,6 +63,19 @@ export function DashboardPage() {
   });
 
   const { user } = useAuthContext();
+  const exportExcelMutation = useMutation({
+    mutationFn: () => downloadReportExcel(period, reportJobIds, weeklyCompare),
+    onSuccess: (blob) => {
+      const compact = (iso: string) => iso.replace(/-/g, '');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `招募統計_${compact(period.start)}_${compact(period.end)}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    onError: (error: Error) => message.error(`匯出失敗：${error.message}`),
+  });
   const exportMutation = useMutation({
     mutationFn: () => downloadReportPdf(period, reportJobIds, weeklyCompare),
     onSuccess: (blob) => {
@@ -90,10 +103,7 @@ export function DashboardPage() {
 
   return (
     <Space direction="vertical" size={32} style={{ width: '100%' }}>
-      <section aria-labelledby="realtime-title">
-        <Typography.Title id="realtime-title" level={2} style={{ fontSize: 20, fontWeight: 600, margin: '0 0 16px' }}>
-          即時工作概況
-        </Typography.Title>
+      <section aria-label="首頁即時卡片">
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
           {cardsQuery.error ? (
             <ErrorPanel message={errorText(cardsQuery.error)} onRetry={() => void cardsQuery.refetch()} />
@@ -129,6 +139,8 @@ export function DashboardPage() {
             compare={weeklyCompare}
             onCompareChange={setWeeklyCompare}
             exporting={exportMutation.isPending}
+            exportingExcel={exportExcelMutation.isPending}
+            onExportExcel={() => exportExcelMutation.mutate()}
             onPeriodChange={setPeriod}
             onJobsChange={setReportJobIds}
             onExport={() => exportMutation.mutate()}

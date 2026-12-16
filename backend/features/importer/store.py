@@ -189,6 +189,7 @@ def _insert_resume(
     cursor = conn.execute(f"INSERT INTO resumes ({columns}) VALUES ({marks})", tuple(values.values()))
     resume_id = int(cursor.lastrowid or 0)
     _insert_children(conn, resume_id, resume)
+    resume_edit.refresh_completeness(conn, resume_id)
     return resume_id
 
 
@@ -318,6 +319,7 @@ def _replace_content(conn: sqlite3.Connection, resume_id: int, resume: ParsedRes
                 del values[column]
     assignments = ", ".join(f"{column} = ?" for column in values)
     conn.execute(f"UPDATE resumes SET {assignments} WHERE id = ?", (*values.values(), resume_id))
+    resume_edit.refresh_completeness(conn, resume_id)
     skip: set[str] = set()
     imported = _imported_lists(resume)
     for field_name, table in (("work_experiences", "work_experiences"), ("skills", "resume_skills"),

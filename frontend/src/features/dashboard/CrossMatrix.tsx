@@ -12,15 +12,15 @@ type Metric = 'count' | 'matched' | 'interview' | 'hired';
 const METRIC_OPTIONS: Array<{ label: string; value: Metric }> = [
   { label: '履歷量', value: 'count' },
   { label: '符合率', value: 'matched' },
-  { label: '面試率', value: 'interview' },
+  { label: '邀約成功率', value: 'interview' },
   { label: '錄取率', value: 'hired' },
 ];
 
 const METRIC_NOTE: Record<Metric, string> = {
   count: '收到履歷數',
   matched: '符合 ÷ 收到履歷',
-  interview: '面試中 ÷ 符合',
-  hired: '已錄取 ÷ 面試中',
+  interview: '已安排面試 ÷ 符合',
+  hired: '已錄取 ÷ 已安排面試',
 };
 
 /** 各指標的分子與分母（與漏斗相同的定義） */
@@ -79,7 +79,7 @@ export function CrossMatrix({ cells, sourceRows, selectedJobIds }: { cells: Cros
     const fraction = metric === 'count' ? cell.received / maxCount : rate;
     const dark = fraction !== null && fraction > 0.55;
     const label = metric === 'count' ? `${cell.received}` : formatRate(rate);
-    const title = `${cell.title}｜${cell.source}｜收到 ${cell.received}、符合 ${cell.matched}、面試 ${cell.interview}、錄取 ${cell.hired}｜${METRIC_NOTE[metric]}`;
+    const title = `${cell.title}｜${cell.source}｜收到 ${cell.received}、符合 ${cell.matched}、已安排面試 ${cell.interview}、錄取 ${cell.hired}｜${METRIC_NOTE[metric]}`;
     return (
       <td key={key} title={title} style={{ ...cellStyle, background: heatBackground(fraction), color: dark ? '#fff' : 'var(--tl-text)' }}>
         <div className="tl-num" style={{ fontSize: 15, fontWeight: 600 }}>{label}</div>

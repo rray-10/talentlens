@@ -165,9 +165,13 @@ def test_only_non_matching_resume_can_be_referred(fresh):
     ).lastrowid
     passing = _resume(fresh, job_id=job1, match_result="符合", stage="待聯繫")
     failing = _resume(fresh, job_id=job1, match_result="不符合")
-    with pytest.raises(sqlite3.IntegrityError, match="只有不符合"):
+    # 0022：所有完整且已判定的履歷（符合或不符合）都可以轉介；履歷資料不完整不算履歷
+    incomplete = _resume(fresh, job_id=job1, match_result="不符合", parse_failed=1, completeness=None)
+    with pytest.raises(sqlite3.IntegrityError, match="只有完整"):
         fresh.execute("INSERT INTO referrals (source_resume_id, target_job_id, created_by) VALUES (?, ?, ?)",
-                      (passing, job2, admin))
+                      (incomplete, job2, admin))
+    fresh.execute("INSERT INTO referrals (source_resume_id, target_job_id, created_by) VALUES (?, ?, ?)",
+                  (passing, job2, admin))
     with pytest.raises(sqlite3.IntegrityError, match="原職缺"):
         fresh.execute("INSERT INTO referrals (source_resume_id, target_job_id, created_by) VALUES (?, ?, ?)",
                       (failing, job1, admin))

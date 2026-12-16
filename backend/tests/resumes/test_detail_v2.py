@@ -52,7 +52,9 @@ def test_detail_returns_match_deliveries_and_stage(client, add_resume, conn):
 
     body = client.get(f"/api/resumes/{rid}", headers=as_user(ADMIN)).json()
     assert body["resume"]["stage"] == "已聯繫"
-    assert body["match_results"][0]["evidence"] == "○○大學 資訊工程 學士"
+    # 第一列為黑名單（非條件），條件列從第二列開始
+    assert body["match_results"][0]["kind"] == "黑名單"
+    assert body["match_results"][1]["evidence"] == "○○大學 資訊工程 學士"
     latest = [d for d in body["deliveries"] if d["is_latest"]]
     assert len(latest) == 1 and latest[0]["platform"] == "111"
     assert body["allowed_stages"] == ["待聯繫", "已安排面試", "錄取", "未錄取"]

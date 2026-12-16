@@ -3,23 +3,32 @@
 import { useState } from 'react';
 import { Button, Checkbox, Col, DatePicker, Form, Input, InputNumber, Row, Select, Space, Tag, Typography, message } from 'antd';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs, { type Dayjs } from 'dayjs';
-import { saveResumeFields, type LanguageSkill, type ResumeDetail, type WorkExperience } from '../../api/resumes';
+import { assignResumeJob, saveResumeFields, type LanguageSkill, type ResumeDetail, type WorkExperience } from '../../api/resumes';
+import { lookupApi } from '../../api/lookup';
 import { ApiError } from '../../api/client';
 
 const WORK_TYPES = ['正職', '兼職', '實習'];
 
-// 必填欄位：解析完整所需（與詳情頁的必要欄位相同）。標示在欄位名稱旁，不阻擋部分儲存；全部補齊後會自動清除解析失敗。
-const REQUIRED_TEXT_KEYS = ['name', 'email', 'phone', 'school', 'major', 'degree'];
+// 完整性（A10）：必填為姓名、最高學歷、應徵職缺；Email 與手機擇一。標示在欄位名稱旁，不阻擋部分儲存；
+// 全部齊全後，履歷資料不完整的標記會自動清除，才會進入職缺配對。
+const REQUIRED_TEXT_KEYS = ['name', 'degree'];
+const EITHER_TEXT_KEYS = ['email', 'phone'];
 
-function requiredLabel(text: string) {
+function requiredLabel(text: string, tag = '必填') {
   return (
     <Space size={4}>
       {text}
-      <Tag color="blue">必填</Tag>
+      <Tag color="blue">{tag}</Tag>
     </Space>
   );
+}
+
+function fieldLabel(key: string, text: string) {
+  if (REQUIRED_TEXT_KEYS.includes(key)) return requiredLabel(text);
+  if (EITHER_TEXT_KEYS.includes(key)) return requiredLabel(text, 'Email 或手機擇一');
+  return text;
 }
 
 const TEXT_FIELDS: { key: string; label: string; multiline?: boolean }[] = [
@@ -50,6 +59,7 @@ interface WorkRow extends Omit<WorkExperience, 'start_month' | 'end_month'> {
 }
 
 type FormValues = Record<string, unknown> & {
+  job_id?: number | null;
   work_type?: string | null;
   graduation_year?: number | null;
   skills?: string[];
@@ -66,6 +76,7 @@ function monthValue(value: string | null): Dayjs | null {
 function initialValues(detail: ResumeDetail): FormValues {
   const r = detail.resume;
   const values: FormValues = {
+    job_id: r.job_id,
     work_type: r.work_type,
     graduation_year: r.graduation_year,
     skills: [...detail.skills],
@@ -134,6 +145,11 @@ export function ResumeEditForm({ detail, onDone, onCancel }: {
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
   const base = initialValues(detail);
+  // 應徵職缺只能選開放中的職缺（目前的職缺即使已關閉仍保留，避免無法顯示）
+  const jobsQuery = useQuery({ queryKey: ['lookup-jobs'], queryFn: lookupApi.jobs });
+  const jobOptions = (jobsQuery.data?.items ?? [])
+    .filter((j) => j.is_open || j.id === detail.resume.job_id)
+    .map((j) => ({ value: j.id, label: j.is_open ? j.title : `${j.title}（已關閉）`, disabled: !j.is_open }));
   // 比對用的原始值（與送出的格式相同）
   const original: Record<string, unknown> = {
     ...base,
@@ -145,19 +161,39 @@ export function ResumeEditForm({ detail, onDone, onCancel }: {
     const all = form.getFieldsValue(true) as FormValues;
     const changes: Record<string, unknown> = {};
     for (const key of Object.keys(base)) {
+      // 應徵職缺走指派流程，不放進一般欄位的儲存
+      if (key === 'job_id') continue;
       const next = key === 'work_experiences' ? workListForSave(all.work_experiences)
         : key === 'languages' ? languageListForSave(all.languages)
         : key === 'skills' ? (all.skills ?? []).map((s) => s.trim()).filter((s) => s !== '')
         : all[key];
       if (!same(next, original[key])) changes[key] = next;
     }
-    if (Object.keys(changes).length === 0) {
+    const jobId = all.job_id ?? null;
+    const jobChanged = jobId !== null && jobId !== detail.resume.job_id;
+    if (Object.keys(changes).length === 0 && !jobChanged) {
       void message.info('沒有變更');
       onCancel();
       return;
     }
     setSaving(true);
     try {
+      if (jobChanged && jobId !== null) {
+        const assigned = await assignResumeJob(detail.resume.id, jobId);
+        if (assigned.merged_from !== undefined) {
+          // 同一人在該職缺已有履歷：已併入既有履歷，這份不再儲存其他變更
+          void message.success('已併入該職缺的既有履歷');
+          void queryClient.invalidateQueries({ queryKey: ['resumes'] });
+          onDone();
+          return;
+        }
+      }
+      if (Object.keys(changes).length === 0) {
+        void message.success('已指派應徵職缺');
+        void queryClient.invalidateQueries({ queryKey: ['resumes'] });
+        onDone();
+        return;
+      }
       const result = await saveResumeFields(detail.resume.id, changes);
       void message.success(`已儲存（${result.changed.length} 個欄位）`);
       void queryClient.invalidateQueries({ queryKey: ['resumes'] });
@@ -175,11 +211,16 @@ export function ResumeEditForm({ detail, onDone, onCancel }: {
       <Row gutter={16}>
         {TEXT_FIELDS.slice(0, 6).map((f) => (
           <Col xs={24} md={12} key={f.key}>
-            <Form.Item name={f.key} label={REQUIRED_TEXT_KEYS.includes(f.key) ? requiredLabel(f.label) : f.label}>
+            <Form.Item name={f.key} label={fieldLabel(f.key, f.label)}>
               <Input />
             </Form.Item>
           </Col>
         ))}
+        <Col xs={24} md={12}>
+          <Form.Item name="job_id" label={requiredLabel('應徵職缺')}>
+            <Select showSearch optionFilterProp="label" placeholder="選擇開放中的職缺" options={jobOptions} loading={jobsQuery.isLoading} />
+          </Form.Item>
+        </Col>
         <Col xs={24} md={12}>
           <Form.Item name="work_type" label="工作性質">
             <Select allowClear options={WORK_TYPES.map((v) => ({ value: v, label: v }))} />
@@ -187,7 +228,7 @@ export function ResumeEditForm({ detail, onDone, onCancel }: {
         </Col>
         {TEXT_FIELDS.slice(6, 11).map((f) => (
           <Col xs={24} md={12} key={f.key}>
-            <Form.Item name={f.key} label={REQUIRED_TEXT_KEYS.includes(f.key) ? requiredLabel(f.label) : f.label}>
+            <Form.Item name={f.key} label={fieldLabel(f.key, f.label)}>
               <Input />
             </Form.Item>
           </Col>
@@ -198,7 +239,7 @@ export function ResumeEditForm({ detail, onDone, onCancel }: {
       <Row gutter={16}>
         {TEXT_FIELDS.slice(11, 14).map((f) => (
           <Col xs={24} md={12} key={f.key}>
-            <Form.Item name={f.key} label={REQUIRED_TEXT_KEYS.includes(f.key) ? requiredLabel(f.label) : f.label}>
+            <Form.Item name={f.key} label={fieldLabel(f.key, f.label)}>
               <Input />
             </Form.Item>
           </Col>
@@ -213,7 +254,7 @@ export function ResumeEditForm({ detail, onDone, onCancel }: {
 
       <Typography.Title level={5}>經歷</Typography.Title>
       <Form.Item name="experience_range" label="總年資（例如 3~4年）"><Input /></Form.Item>
-      <Typography.Paragraph style={{ marginBottom: 8 }}>{requiredLabel('工作經歷（至少一段）')}</Typography.Paragraph>
+      <Typography.Paragraph style={{ marginBottom: 8 }}>工作經歷</Typography.Paragraph>
       <Form.List name="work_experiences">
         {(fields, { add, remove }) => (
           <Space direction="vertical" style={{ width: '100%' }} size={8}>
@@ -267,7 +308,7 @@ export function ResumeEditForm({ detail, onDone, onCancel }: {
       </Form.List>
 
       <Typography.Title level={5}>能力</Typography.Title>
-      <Form.Item name="skills" label={requiredLabel('技能（輸入後按 Enter 新增）')}>
+      <Form.Item name="skills" label="技能（輸入後按 Enter 新增）">
         <Select mode="tags" tokenSeparators={[',']} placeholder="例如 Excel" />
       </Form.Item>
       <Form.List name="languages">
@@ -294,7 +335,7 @@ export function ResumeEditForm({ detail, onDone, onCancel }: {
       </Row>
 
       <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-        標示「必填」的欄位是履歷解析完整所需；全部補齊後，解析失敗的標記會自動清除。
+        標示「必填」的欄位是履歷完整所需（姓名、最高學歷、應徵職缺；Email 與手機擇一）；全部齊全後，「履歷資料不完整」的標記會自動清除。
         自傳與求職信不能在這裡編輯。儲存後，這些欄位會標示「人工修改」，重新匯入時不會被覆蓋。
       </Typography.Paragraph>
       <Space>

@@ -2,7 +2,7 @@
 # 來源：職缺說明（J01–J07）、規格書的組織與職缺截圖。
 # 待確認：客服系統導入顧問的部門（目前放業務部）、業務部與行政部主管為示意帳號。
 # 信箱一律使用 example.com，姓名為虛構，不含真實個資。
-SEED_VERSION = "v3"
+SEED_VERSION = "v4"
 
 PEOPLE = [
     {"name": "測試招募專員", "email": "recruiter@example.com", "role": "recruiter", "department": None},

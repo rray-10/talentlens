@@ -176,7 +176,7 @@ export function ResumeFilterBar({
         </Space>
         {values.parse_failed ? (
           <Tag closable color="red" onClose={() => setValues({ parse_failed: false })}>
-            解析失敗
+            履歷資料不完整
           </Tag>
         ) : null}
         {showClear ? <Button onClick={handleClear}>清除篩選</Button> : null}

@@ -116,6 +116,8 @@ interface FieldItem {
   label: string;
   value: ReactNode;
   required?: boolean;
+  /** 必要標籤的文字（預設「必要」），例如 Email／手機的「Email 或手機擇一」 */
+  tag?: string;
   missingText?: string | null;
   /** 對應的欄位名稱（後端），用來標示人工修改 */
   keys?: string[];
@@ -136,7 +138,7 @@ function Group({ title, items, manual }: { title: string; items: FieldItem[]; ma
         label: (
           <Space size={4}>
             {item.label}
-            {item.required ? <Tag color={item.missingText ? 'red' : 'blue'}>必要</Tag> : null}
+            {item.required ? <Tag color={item.missingText ? 'red' : 'blue'}>{item.tag ?? '必要'}</Tag> : null}
             {item.keys && isManual(manual, ...item.keys) ? <Tag color="orange">人工修改</Tag> : null}
           </Space>
         ),
@@ -169,7 +171,7 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
         items={[
           { label: '來源管道', value: show(r.source) },
           { label: '平台職缺名稱（原文）', value: show(r.platform_title) },
-          { label: '應徵職缺', value: r.job_title },
+          { label: '應徵職缺', keys: ['job_id'], value: r.job_title, required: true, missingText: gapText(missing, ['應徵職缺']) },
           { label: '應徵時間', value: r.applied_at === null ? <Unparsed /> : formatDateTime(r.applied_at) },
           { label: '平台履歷代碼', value: show(r.platform_code) },
           { label: '推薦人／轉寄人', value: show(r.referrer) },
@@ -182,8 +184,8 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
         items={[
           { label: '姓名', keys: ['name'], value: show(r.name), required: true, missingText: gapText(missing, ['姓名']) },
           { label: '英文姓名', keys: ['english_name'], value: show(r.english_name) },
-          { label: 'Email', keys: ['email'], value: show(r.email), required: true, missingText: gapText(missing, ['Email']) },
-          { label: '手機', keys: ['phone'], value: show(r.phone), required: true, missingText: gapText(missing, ['手機']) },
+          { label: 'Email', keys: ['email'], value: show(r.email), required: true, tag: 'Email 或手機擇一', missingText: gapText(missing, ['Email 或手機']) },
+          { label: '手機', keys: ['phone'], value: show(r.phone), required: true, tag: 'Email 或手機擇一', missingText: gapText(missing, ['Email 或手機']) },
           { label: '居住地', keys: ['residence'], value: show(r.residence) },
           { label: '就業狀態', keys: ['employment_status'], value: show(r.employment_status) },
         ]}
@@ -208,7 +210,7 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
             label: '最高學歷', keys: ['school', 'major', 'degree', 'graduation_year'],
             value: show(education),
             required: true,
-            missingText: gapText(missing, ['學校', '科系', '最高學歷']),
+            missingText: gapText(missing, ['最高學歷']),
           },
           { label: '其他進修', keys: ['other_education'], value: multiline(r.other_education) },
         ]}
@@ -222,8 +224,6 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
           {
             label: '工作經歷', keys: ['work_experiences'],
             value: <WorkList items={detail.work_experiences} />,
-            required: true,
-            missingText: gapText(missing, ['工作經歷']),
           },
         ]}
       />
@@ -233,8 +233,6 @@ export function ParsedFields({ detail }: { detail: ResumeDetail }) {
         items={[
           {
             label: '技能', keys: ['skills'],
-            required: true,
-            missingText: gapText(missing, ['技能']),
             value:
               detail.skills.length === 0 ? (
                 <Unparsed />

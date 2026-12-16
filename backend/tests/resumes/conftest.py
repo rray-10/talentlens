@@ -66,6 +66,7 @@ def add_resume(conn: sqlite3.Connection) -> ResumeFactory:
             "name": f"應徵者{n}",
             "email": f"user{n}@example.com",
             "source": "104",
+            "degree": "學士",  # 完整性必要欄位（A10），預設齊全才會進入比對
             **fields,
         }
         cols = ", ".join(row)

@@ -34,8 +34,8 @@ export interface LabelCount {
 /** 轉換率；分母為 0 時為 null，畫面顯示「—」 */
 export interface StageRates {
   matched: number | null; // 符合 ÷ 收到
-  interview: number | null; // 面試中 ÷ 符合
-  hired: number | null; // 已錄取 ÷ 面試中
+  interview: number | null; // 已安排面試 ÷ 符合
+  hired: number | null; // 已錄取 ÷ 已安排面試
 }
 
 export interface FunnelCounts {

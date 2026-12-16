@@ -92,7 +92,7 @@ export function ChannelTable({ total, rows }: { total: FunnelTotal; rows: Source
       ),
     },
     { title: '符合', dataIndex: 'matched', width: 70, align: 'right', className: 'tl-num' },
-    { title: '面試', dataIndex: 'interview', width: 70, align: 'right', className: 'tl-num' },
+    { title: '已安排面試', dataIndex: 'interview', width: 70, align: 'right', className: 'tl-num' },
     { title: '錄取', dataIndex: 'hired', width: 70, align: 'right', className: 'tl-num' },
     {
       title: <span>符合率<InfoTip text="符合履歷數 ÷ 收到履歷數 × 100%。例如收到 48 筆，其中 22 筆符合，符合率為 45.8%。（舉例，非即時數據）" /></span>,
@@ -104,7 +104,7 @@ export function ChannelTable({ total, rows }: { total: FunnelTotal; rows: Source
       render: (_, r) => <RateCell numerator={r.matched} denominator={r.received} rate={r.rates.matched} />,
     },
     {
-      title: <span>面試率<InfoTip text="達面試階段履歷數 ÷ 符合履歷數 × 100%。狀態達到已安排面試即納入。例如 22 筆符合、4 筆面試，面試率為 18.2%。（舉例，非即時數據）" /></span>,
+      title: <span>邀約成功率<InfoTip text="達已安排面試階段履歷數 ÷ 符合履歷數 × 100%。狀態達到已安排面試即納入。例如 22 筆符合、4 筆面試，邀約成功率為 18.2%。（舉例，非即時數據）" /></span>,
       key: 'ri',
       width: 110,
       align: 'right',
@@ -112,7 +112,7 @@ export function ChannelTable({ total, rows }: { total: FunnelTotal; rows: Source
       render: (_, r) => <RateCell numerator={r.interview} denominator={r.matched} rate={r.rates.interview} />,
     },
     {
-      title: <span>錄取率<InfoTip text="錄取履歷數 ÷ 達面試階段履歷數 × 100%。例如 4 筆面試、2 筆錄取，錄取率為 50%。（舉例，非即時數據）" /></span>,
+      title: <span>錄取率<InfoTip text="錄取履歷數 ÷ 達已安排面試階段履歷數 × 100%。例如 4 筆已安排面試、2 筆錄取，錄取率為 50%。（舉例，非即時數據）" /></span>,
       key: 'rh',
       width: 110,
       align: 'right',

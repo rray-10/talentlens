@@ -1,5 +1,6 @@
 // 週報統計：工具列（起日、迄日、對比期間、職缺、匯出 PDF）、四張摘要卡、置中漏斗、履歷來源報表、
 // 各職缺比較、結案數與各狀態人數。對比期間與收件趨勢相同：關閉、去年同期、自訂起日（等長）。
+import { useMemo, useState } from 'react';
 import { Button, Card, Col, Input, Row, Select, Skeleton, Space, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Info } from 'lucide-react';
@@ -19,10 +20,12 @@ export interface WeeklyReportProps {
   selectedJobIds: number[];
   compare: CompareSpec;
   exporting: boolean;
+  exportingExcel: boolean;
   onPeriodChange: (period: Period) => void;
   onJobsChange: (jobIds: number[]) => void;
   onCompareChange: (compare: CompareSpec) => void;
   onExport: () => void;
+  onExportExcel: () => void;
 }
 
 const COMPARE_OPTIONS = [
@@ -53,17 +56,17 @@ const KPI_CARDS: Array<{
   },
   {
     key: 'interview',
-    label: '面試',
-    rateLabel: '面試率',
+    label: '已安排面試',
+    rateLabel: '邀約成功率',
     rateKey: 'interview',
-    info: '面試率 = 面試中 ÷ 符合。舉例：符合 16 份、面試中 8 份，面試率為 50.0%。',
+    info: '邀約成功率 = 已安排面試 ÷ 符合。舉例：符合 16 份、已安排面試 8 份，邀約成功率為 50.0%。',
   },
   {
     key: 'hired',
     label: '已錄取',
     rateLabel: '錄取率',
     rateKey: 'hired',
-    info: '錄取率 = 已錄取 ÷ 面試中。舉例：面試中 8 份、已錄取 2 份，錄取率為 25.0%。',
+    info: '錄取率 = 已錄取 ÷ 已安排面試。舉例：已安排面試 8 份、已錄取 2 份，錄取率為 25.0%。',
   },
 ];
 
@@ -99,10 +102,24 @@ function RateTitle({ label, note }: { label: string; note: string }) {
   );
 }
 
+type JobSortKey = 'received' | 'matched' | 'interview' | 'hired' | 'r1' | 'r2' | 'r3';
+
+function jobSortValue(row: FunnelRow, key: JobSortKey): number | null {
+  switch (key) {
+    case 'received': return row.received;
+    case 'matched': return row.matched;
+    case 'interview': return row.interview;
+    case 'hired': return row.hired;
+    case 'r1': return row.rates.matched;
+    case 'r2': return row.rates.interview;
+    case 'r3': return row.rates.hired;
+  }
+}
+
 const RATE_TITLES = {
   matched: <RateTitle label="符合率" note="符合 ÷ 收到履歷" />,
-  interview: <RateTitle label="面試率" note="面試中 ÷ 符合" />,
-  hired: <RateTitle label="錄取率" note="已錄取 ÷ 面試中" />,
+  interview: <RateTitle label="邀約成功率" note="已安排面試 ÷ 符合" />,
+  hired: <RateTitle label="錄取率" note="已錄取 ÷ 已安排面試" />,
 };
 
 function LabelTable({ title, note, head, rows, withTotal = false }: { title: string; note?: string; head: string; rows: LabelCount[]; withTotal?: boolean }) {
@@ -131,19 +148,39 @@ function LabelTable({ title, note, head, rows, withTotal = false }: { title: str
 }
 
 export function WeeklyReport(props: WeeklyReportProps) {
-  const { report, periodError, period, jobs, selectedJobIds, compare, exporting, onPeriodChange, onJobsChange, onCompareChange, onExport } = props;
+  const { report, periodError, period, jobs, selectedJobIds, compare, exporting, exportingExcel, onPeriodChange, onJobsChange, onCompareChange, onExport, onExportExcel } = props;
   const compareOn = report?.previous_period !== null && report?.previous_period !== undefined;
 
-  // 各職缺比較：率欄位標示分母
+  // 各職缺比較：數字欄可排序（點一下降冪、再點升冪、第三下取消）；無資料（—）排最後；總計列固定在最下面
+  const [jobSort, setJobSort] = useState<{ key: JobSortKey; order: 'ascend' | 'descend' } | null>(null);
+  const sortedJobs = useMemo(() => {
+    const rows = report?.funnel.by_job ?? [];
+    if (jobSort === null) return rows;
+    const dir = jobSort.order === 'ascend' ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      const x = jobSortValue(a, jobSort.key);
+      const y = jobSortValue(b, jobSort.key);
+      if (x === null && y === null) return 0;
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return (x - y) * dir;
+    });
+  }, [report, jobSort]);
+  // 率欄位標示分母
+  const sortable = (key: JobSortKey) => ({
+    sorter: true,
+    sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
+    sortOrder: jobSort?.key === key ? jobSort.order : null,
+  });
   const compareColumns: ColumnsType<FunnelRow> = [
     { title: '職缺', dataIndex: 'title', width: 220 },
-    { title: '收到', dataIndex: 'received', width: 80, align: 'right', className: 'tl-num' },
-    { title: '符合', dataIndex: 'matched', width: 80, align: 'right', className: 'tl-num' },
-    { title: '面試中', dataIndex: 'interview', width: 90, align: 'right', className: 'tl-num' },
-    { title: '已錄取', dataIndex: 'hired', width: 90, align: 'right', className: 'tl-num' },
-    { title: RATE_TITLES.matched, key: 'r1', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.matched) },
-    { title: RATE_TITLES.interview, key: 'r2', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.interview) },
-    { title: RATE_TITLES.hired, key: 'r3', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.hired) },
+    { title: '收到', key: 'received', dataIndex: 'received', width: 80, align: 'right', className: 'tl-num', ...sortable('received') },
+    { title: '符合', key: 'matched', dataIndex: 'matched', width: 80, align: 'right', className: 'tl-num', ...sortable('matched') },
+    { title: '已安排面試', key: 'interview', dataIndex: 'interview', width: 90, align: 'right', className: 'tl-num', ...sortable('interview') },
+    { title: '已錄取', key: 'hired', dataIndex: 'hired', width: 90, align: 'right', className: 'tl-num', ...sortable('hired') },
+    { title: RATE_TITLES.matched, key: 'r1', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.matched), ...sortable('r1') },
+    { title: RATE_TITLES.interview, key: 'r2', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.interview), ...sortable('r2') },
+    { title: RATE_TITLES.hired, key: 'r3', width: 120, align: 'right', className: 'tl-num', render: (_, row) => formatRate(row.rates.hired), ...sortable('r3') },
   ];
 
   const totalRow: FunnelRow[] = report
@@ -214,6 +251,9 @@ export function WeeklyReport(props: WeeklyReportProps) {
           </div>
           <Button onClick={onExport} loading={exporting} disabled={!report || periodError !== null || exporting}>
             {exporting ? '匯出中…' : '匯出 PDF'}
+          </Button>
+          <Button onClick={onExportExcel} loading={exportingExcel} disabled={!report || periodError !== null || exportingExcel}>
+            {exportingExcel ? '匯出中…' : '匯出 Excel'}
           </Button>
         </Space>
         <Typography.Text type="secondary" style={{ fontSize: 13, marginTop: -12 }}>
@@ -308,7 +348,15 @@ export function WeeklyReport(props: WeeklyReportProps) {
                 columns={compareColumns}
                 scroll={{ x: 'max-content' }}
                 rowClassName={(row) => (row.job_id === -1 ? 'tl-total-row' : '')}
-                dataSource={[...report.funnel.by_job, ...totalRow]}
+                onChange={(_pagination, _filters, sorter) => {
+                  const current = Array.isArray(sorter) ? sorter[0] : sorter;
+                  if (!current || !current.order || current.columnKey === undefined) {
+                    setJobSort(null);
+                    return;
+                  }
+                  setJobSort({ key: current.columnKey as JobSortKey, order: current.order });
+                }}
+                dataSource={[...sortedJobs, ...totalRow]}
                 locale={{ emptyText: '期間內沒有資料' }}
               />
             </div>

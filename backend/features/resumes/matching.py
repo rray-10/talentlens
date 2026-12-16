@@ -233,6 +233,16 @@ def evaluate_resume(conn: sqlite3.Connection, resume_id: int, now: str | None = 
         return None
     if not reevaluate and row["match_result"] != PENDING:
         return None
+    # 完整性未齊（姓名、最高學歷、應徵職缺、Email 或手機）不進入比對（A10）
+    from backend.features.resumes.detail import missing_fields
+
+    full = conn.execute("SELECT * FROM resumes WHERE id = ?", (resume_id,)).fetchone()
+    if missing_fields(dict(full)):
+        # 尚未進入流程者的舊判定一併撤回，回到待確認；人工審核的紀錄保留
+        if full["stage"] is None:
+            conn.execute("UPDATE resumes SET match_result = ? WHERE id = ?", (PENDING, resume_id))
+            conn.execute("DELETE FROM resume_match_results WHERE resume_id = ? AND is_manual = 0", (resume_id,))
+        return None
     manual = conn.execute(
         "SELECT 1 FROM resume_match_results WHERE resume_id = ? AND is_manual = 1 LIMIT 1", (resume_id,)
     ).fetchone()
@@ -262,6 +272,9 @@ def evaluate_resume(conn: sqlite3.Connection, resume_id: int, now: str | None = 
         f"DELETE FROM resume_match_results WHERE resume_id = ? AND is_manual = 0 AND condition_id NOT IN ({marks})",
         (resume_id, *active_ids),
     )
+
+    # A9：黑名單是比對的必要條件之一（自動查詢，只有「是」「否」）。命中即不符合。
+    results.append(("必要", NO if is_blacklisted(conn, resume_id) else YES))
 
     result = overall(results)
     in_flow = row["stage"] is not None
@@ -449,8 +462,25 @@ def evaluate_job(conn: sqlite3.Connection, job_id: int) -> int:
     return len(ids)
 
 
+def is_blacklisted(conn: sqlite3.Connection, resume_id: int) -> bool:
+    """依 Email 或手機（任一相符即同一人）查歷史資料；只要同一人有任一列黑名單即命中。
+    歷史資料為空或履歷沒有聯絡方式時，回傳否。"""
+    person = conn.execute("SELECT email, phone FROM resumes WHERE id = ?", (resume_id,)).fetchone()
+    if person is None:
+        return False
+    email, phone = person["email"], person["phone"]
+    if email is None and phone is None:
+        return False
+    hit = conn.execute(
+        "SELECT 1 FROM candidate_history WHERE blacklisted = 1"
+        " AND ((? IS NOT NULL AND email = ?) OR (? IS NOT NULL AND phone = ?)) LIMIT 1",
+        (email, email, phone, phone),
+    ).fetchone()
+    return hit is not None
+
+
 def referrable_ids(conn: sqlite3.Connection, resume_ids: list[int]) -> list[int]:
-    """可轉介的履歷：不符合、未結案，且有其他開放職缺的必要條件全部符合（與同一人的履歷內容比對）。
+    """可轉介的履歷：未結案（A12：所有結果都可轉介）、未命中黑名單（A9），且有其他開放職缺的必要條件全部符合。
 
     只用履歷本身的事實與職缺條件判定，不寫入任何資料。
     """
@@ -463,7 +493,7 @@ def referrable_ids(conn: sqlite3.Connection, resume_ids: list[int]) -> list[int]
         row = conn.execute(
             "SELECT job_id, match_result, closed_at FROM resumes WHERE id = ?", (resume_id,)
         ).fetchone()
-        if row is None or row["closed_at"] is not None or row["match_result"] != NO:
+        if row is None or row["closed_at"] is not None or is_blacklisted(conn, resume_id):
             continue
         facts = _facts(conn, resume_id)
         for job_id in jobs:

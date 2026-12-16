@@ -9,10 +9,6 @@ import { RESUME_SORT_FIELDS, type ResumeListItem, type ResumeSortField } from '.
 import type { DataTablePagination, SortDirection } from '../../components/DataTable';
 import { matchTag, stageTag } from './ResumeSummary';
 
-/** 從投遞到今天的天數（台北時間，不足一天以 0 計） */
-function waitingDays(receivedAt: string): number {
-  return Math.max(0, Math.floor((Date.now() - Date.parse(receivedAt)) / 86_400_000));
-}
 import { EMPTY_TEXT, UNPARSED_TEXT, formatDateTime } from '../../lib/format';
 
 export interface ResumeTableProps {
@@ -42,13 +38,13 @@ function orUnparsed(value: string | null): ReactNode {
 // 姓名旁的標籤：解析失敗（與首頁卡片一致）；滑鼠移上去列出缺的必要欄位
 function NameCell({ item }: { item: ResumeListItem }) {
   const tip =
-    item.missing_fields.length > 0 ? `必要欄位未解析：${item.missing_fields.join('、')}` : '信件標為解析失敗';
+    item.missing_fields.length > 0 ? `必要欄位未解析：${item.missing_fields.join('、')}` : '信件標為履歷資料不完整';
   return (
     <Space size={4} wrap>
       {orUnparsed(item.name)}
       {item.parse_failed ? (
         <Tooltip title={tip}>
-          <Tag color="red">解析失敗</Tag>
+          <Tag color="red">履歷資料不完整</Tag>
         </Tooltip>
       ) : null}
     </Space>
@@ -129,7 +125,7 @@ export function ResumeTable({
       title: '配對結果',
       width: 130,
       ...sortable,
-      render: cell((item) => matchTag(item.match_result, item.referrable)),
+      render: cell((item) => matchTag(item.match_result, item.referrable, item.job_closed)),
     },
     {
       key: 'condition_summary',
@@ -138,13 +134,6 @@ export function ResumeTable({
       render: cell((item) => (item.condition_summary === '' ? EMPTY_TEXT : item.condition_summary), true),
     },
     { key: 'status', title: '流程狀態', width: 170, ...sortable, render: cell(statusCell) },
-    {
-      key: 'waiting',
-      title: '待處理天數',
-      width: 100,
-      ...sortable,
-      render: cell((item) => (item.closed_at === null ? `${waitingDays(item.applied_at)} 天` : EMPTY_TEXT)),
-    },
     { key: 'source', title: '來源管道', width: 100, ...sortable, render: cell((item) => orUnparsed(item.source)) },
     {
       key: 'recruiter',

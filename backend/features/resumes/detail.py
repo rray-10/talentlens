@@ -9,6 +9,7 @@ from pathlib import Path
 from backend import db
 
 from .current_user import CurrentUser
+from .matching import is_blacklisted
 from . import edit as edit_module
 from .history_check import history_check
 from .repo import _to_iso, resume_access
@@ -35,23 +36,18 @@ TIME_FIELDS = ("received_at", "applied_at", "closed_at")
 BOOL_FIELDS = ("parse_failed", "needs_manual_fill")
 
 # 待人工補填的必要欄位：缺少者列在提示中（欄位名稱與介面一致）。工作經歷、技能另外以清單判斷
-REQUIRED_TEXT_FIELDS = (
-    ("name", "姓名"),
-    ("phone", "手機"),
-    ("email", "Email"),
-    ("school", "學校"),
-    ("degree", "最高學歷"),
-    ("major", "科系"),
-)
-
-
-def missing_fields(resume: dict[str, object], work: list[object], skills: list[object]) -> list[str]:
-    """根據實際內容判斷待補的欄位（不看來源）：空白或沒有解析到的必要欄位。"""
-    missing = [label for key, label in REQUIRED_TEXT_FIELDS if not resume.get(key)]
-    if not work:
-        missing.append("工作經歷")
-    if not skills:
-        missing.append("技能")
+def missing_fields(resume: dict[str, object]) -> list[str]:
+    """履歷完整性（A10）：必要為姓名、最高學歷、應徵職缺（待指派者未完成）；Email 與手機擇一。
+    其他欄位不判斷、不影響完整性。完整者才進入職缺配對。"""
+    missing = []
+    if not resume.get("name"):
+        missing.append("姓名")
+    if not resume.get("degree"):
+        missing.append("最高學歷")
+    if resume.get("job_id") is None:
+        missing.append("應徵職缺")
+    if not resume.get("email") and not resume.get("phone"):
+        missing.append("Email 或手機")
     return missing
 
 
@@ -174,6 +170,23 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
             (resume_id,),
         )
     ]
+    # 黑名單是必要條件，依履歷的 Email／手機即時查詢（不寫入條件判定表），結果顯示在媒合結果的第一列
+    if match_results:
+        blacklisted = is_blacklisted(conn, resume_id)
+        match_results.insert(
+            0,
+            {
+                "condition_id": None,
+                "type": "必要",
+                "kind": "黑名單",
+                "condition": "非黑名單",
+                "verdict": "不符合" if blacklisted else "符合",
+                "reason": "Email 或手機與黑名單紀錄相符" if blacklisted else "無黑名單紀錄",
+                "evidence": None,
+                "is_manual": False,
+                "reviewed_at": None,
+            },
+        )
     reminders = [
         {"kind": x["kind"], "detail": x["detail"], "evidence": x["evidence"]}
         for x in conn.execute(
@@ -348,11 +361,16 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
 
     from backend.features.resumes.matching import referrable_ids
 
-    # 配對結果「可轉介」：不符合且未結案，且有其他開放職缺可以符合（與列表相同的判斷）
-    referrable = not closed and r["match_result"] == "不符合" and resume_id in referrable_ids(conn, [resume_id])
+    # 配對結果「可轉介」：未結案且有其他開放職缺可以符合（與列表相同的判斷；A12 所有結果都可轉介）
+    referrable = not closed and resume_id in referrable_ids(conn, [resume_id])
+
+    job_closed = r["job_id"] is not None and conn.execute(
+        "SELECT is_open FROM jobs WHERE id = ?", (r["job_id"],)
+    ).fetchone()["is_open"] == 0  # A15：所屬職缺已關閉
 
     return {
         "resume": resume,
+        "job_closed": job_closed,
         "referred_from": referred_from,
         "work_experiences": work,
         "skills": skills,
@@ -369,7 +387,7 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
         "closed": closed,
         "stage_timeline": timeline,
         "allowed_stages": allowed_next_stages(r["stage"], r["match_result"], closed) if editable else [],
-        "missing_fields": missing_fields(resume, work, skills),
+        "missing_fields": missing_fields(resume),
         # 人工編輯：可編輯的條件（人資、未結案）；人工修改過的欄位與待覆蓋的匯入值
         "can_edit_fields": editable and not closed,
         "manual_fields": edit_module.manual_fields(conn, resume_id),

@@ -87,8 +87,10 @@ def assign_job(
     target = _same_person_resume(conn, resume_id, body.job_id)
     if target is not None:
         _merge_into(conn, resume_id, target, user.id)
+        from backend.features.resumes.edit import refresh_completeness
         from backend.features.resumes.matching import evaluate_resume
 
+        refresh_completeness(conn, target)
         evaluate_resume(conn, target)
         if body.remember_alias and resume["source"] is not None and resume["platform_title"]:
             _remember_alias(conn, body.job_id, resume["source"], resume["platform_title"])
@@ -103,8 +105,10 @@ def assign_job(
         "UPDATE resumes SET job_id = ?, job_assigned_by = ?, job_assigned_at = ?, updated_by = ? WHERE id = ?",
         (body.job_id, user.id, clock.now_str(), user.id, resume_id),
     )
+    from backend.features.resumes.edit import refresh_completeness
     from backend.features.resumes.matching import evaluate_resume
 
+    refresh_completeness(conn, resume_id)
     evaluate_resume(conn, resume_id)
     if body.remember_alias and resume["source"] is not None and resume["platform_title"]:
         _remember_alias(conn, body.job_id, resume["source"], resume["platform_title"])

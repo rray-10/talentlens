@@ -118,6 +118,7 @@ def test_item_fields(client: TestClient, add_resume: ResumeFactory) -> None:
         "id": rid,
         "condition_summary": "",
         "referrable": False,
+        "job_closed": False,
         "applied_at": "2026-12-03T09:12:00+08:00",
         "received_at": "2026-12-03T09:12:00+08:00",
         "name": "陳怡君",
@@ -294,5 +295,27 @@ def test_parse_failed_item_lists_missing_required_fields(client: TestClient, add
     ok = add_resume(name="正常", email="ok@example.com", phone="0912345679", school="某大學", major="資工",
                     degree="學士", parse_failed=0)
     items = {item["id"]: item for item in client.get("/api/resumes", params=WIDE, headers=as_user(ADMIN)).json()["items"]}
-    assert items[failed]["missing_fields"] == ["姓名", "學校", "最高學歷", "科系", "工作經歷", "技能"]
+    assert items[failed]["missing_fields"] == ["姓名", "最高學歷"]  # 必要：姓名、最高學歷、應徵職缺；Email 或手機擇一
     assert items[ok]["missing_fields"] == []
+
+
+def test_match_sort_groups_then_counts_tags() -> None:
+    # 配對結果排序：先分組（待確認 → 不符合 → 符合），組內依標籤數量（配對結果＋職缺已關閉＋可轉介）
+    from backend.features.resumes.repo import match_sorted
+
+    def item(i: int, result: str, referrable: bool = False, closed: bool = False) -> dict[str, object]:
+        return {"id": i, "match_result": result, "referrable": referrable, "job_closed": closed}
+
+    items = [
+        item(1, "符合"),
+        item(2, "不符合", referrable=True),
+        item(3, "符合", referrable=True),
+        item(4, "待確認"),
+        item(5, "符合", referrable=True, closed=True),
+        item(6, "符合", closed=True),
+    ]
+    desc = [x["id"] for x in match_sorted(items, "desc")]
+    # 符合組：三個標籤（5）→ 兩個標籤且可轉介（3）→ 兩個標籤只有職缺已關閉（6）→ 一個標籤（1）
+    assert desc == [4, 2, 5, 3, 6, 1]
+    asc = [x["id"] for x in match_sorted(items, "asc")]
+    assert asc == [4, 2, 1, 3, 6, 5]

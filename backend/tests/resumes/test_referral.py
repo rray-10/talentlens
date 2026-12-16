@@ -46,10 +46,33 @@ def test_eligible_targets_need_all_required_conditions(conn: sqlite3.Connection,
     assert referral.eligible_target_jobs(conn, no_skill) == []
 
 
-def test_only_rejected_open_resumes_can_be_referred(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
+def test_open_resumes_of_any_result_can_be_referred(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
+    """A12：所有未結案的履歷都可轉介（待確認、符合、不符合）。"""
     _skill_condition(conn, JOB_B, "Figma")
-    pending = add_resume(job_id=JOB_A, match_result="待確認", skills=("Figma",))
-    assert referral.eligible_target_jobs(conn, pending) == []
+    for result in ("待確認", "符合", "不符合"):
+        rid = add_resume(job_id=JOB_A, match_result=result, skills=("Figma",))
+        assert [j["id"] for j in referral.eligible_target_jobs(conn, rid)] == [JOB_B], result
+
+
+def test_closed_resumes_cannot_be_referred(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
+    _skill_condition(conn, JOB_B, "Figma")
+    rid = add_resume(job_id=JOB_A, match_result="不符合", skills=("Figma",))
+    conn.execute("UPDATE resumes SET closed_at = '2026-12-01 10:00:00', close_reason = '其他', pre_close_match_result = '不符合' WHERE id = ?", (rid,))
+    assert referral.eligible_target_jobs(conn, rid) == []
+
+
+def test_blacklisted_resume_is_rejected_and_cannot_be_referred(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
+    """A9：黑名單是必要條件；命中即不符合，且不能轉介。"""
+    _skill_condition(conn, JOB_B, "Figma")
+    _skill_condition(conn, JOB_A, "Figma")
+    rid = add_resume(job_id=JOB_A, match_result="待確認", skills=("Figma",))
+    email = conn.execute("SELECT email FROM resumes WHERE id = ?", (rid,)).fetchone()["email"]
+    conn.execute(
+        "INSERT INTO candidate_history (email, name, blacklisted) VALUES (?, '黑名單測試', 1)", (email,)
+    )
+    assert referral.eligible_target_jobs(conn, rid) == []
+    from backend.features.resumes.matching import evaluate_resume
+    assert evaluate_resume(conn, rid, reevaluate=True) == "不符合"
 
 
 def test_create_referral_api_and_duplicate(client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
@@ -185,7 +208,7 @@ def test_detail_lists_each_eligible_target_without_writing(
 def test_converted_resume_timeline_starts_at_contacted(
     client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
 ) -> None:
-    # 轉介成立的新履歷直接進入「已聯繫」：時間軸上待聯繫、已聯繫都有進入時間，已安排面試還沒有
+    # 轉介成立的新履歷直接進入「已聯繫」：原為不符合者沒有待聯繫列，時間軸上只有已聯繫有進入時間
     _skill_condition(conn, JOB_B, "Figma")
     rid = add_resume(job_id=JOB_A, match_result="不符合", skills=("Figma",))
     ref = _referral(client, rid)
@@ -193,6 +216,7 @@ def test_converted_resume_timeline_starts_at_contacted(
     new_id = client.post(f"/api/resumes/{rid}/referrals/{ref}/convert", headers=as_user(RECRUITER_A)).json()["converted_resume_id"]
     body = client.get(f"/api/resumes/{new_id}", headers=as_user(ADMIN)).json()
     entered = {t["stage"]: t["entered_at"] for t in body["stage_timeline"]}
-    assert entered["待聯繫"] is not None and entered["已聯繫"] is not None
+    assert entered["待聯繫"] is None
+    assert entered["已聯繫"] is not None
     assert entered["已安排面試"] is None
     assert body["resume"]["stage"] == "已聯繫"

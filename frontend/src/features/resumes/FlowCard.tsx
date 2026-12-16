@@ -225,6 +225,8 @@ export function FlowCard({
       {r.match_result === '符合' ? (
         <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
           可以往返待聯繫、已聯繫、已安排面試；改為錄取或未錄取會同時結案。往回移動需要填寫原因。
+          <br />
+          本系統的「結案」僅表示此履歷在本系統中無須再追蹤；目前流程追蹤至錄取階段，不代表人資實際招募流程已結束或已完成報到。
         </Typography.Text>
       ) : null}
 

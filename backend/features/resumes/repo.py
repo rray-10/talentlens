@@ -22,7 +22,7 @@ PAGE_SIZE = 20
 
 MATCH_RESULTS = ("待確認", "符合", "不符合")
 # 配對結果篩選的選項：三個配對結果，加上可轉介（不符合且可轉介，見 referrable_ids）
-MATCH_FILTERS = MATCH_RESULTS + ("可轉介",)
+MATCH_FILTERS = MATCH_RESULTS + ("可轉介", "職缺已關閉")
 STAGES = ("待聯繫", "已聯繫", "已安排面試", "錄取", "未錄取")
 # 流程狀態篩選的選項：三個開放階段，加上結案（包含錄取、未錄取與各種手動結案原因）
 OPEN_FLOW_STATUSES = ("待聯繫", "已聯繫", "已安排面試")
@@ -103,7 +103,7 @@ def referrable_resume_ids(conn: sqlite3.Connection, user: CurrentUser) -> list[i
     scope_sql, scope_params = scope_condition(user, "v")
     rows = conn.execute(
         f"SELECT v.id FROM v_resume_base v WHERE {scope_sql} AND v.closed_at IS NULL"
-        " AND v.match_result = '不符合' AND v.job_id IS NOT NULL",
+        " AND v.job_id IS NOT NULL",
         scope_params,
     ).fetchall()
     return sorted(referrable_ids(conn, [r["id"] for r in rows]))
@@ -148,6 +148,9 @@ def _where(conn: sqlite3.Connection, user: CurrentUser, f: ResumeListFilters) ->
             clause, vals = _in("v.match_result", plain)
             parts.append(clause)
             values += vals
+        if "職缺已關閉" in f.match_results:
+            # A15：比對為符合、所屬職缺已關閉（即時判斷，不改履歷資料）
+            parts.append("(v.match_result = '符合' AND v.job_id IN (SELECT id FROM jobs WHERE is_open = 0))")
         if "可轉介" in f.match_results:
             ids = referrable_resume_ids(conn, user)
             if ids:
@@ -283,11 +286,39 @@ def list_resumes(
     last_page = max(1, math.ceil(total / page_size))
     page = min(max(page, 1), last_page)
 
+    if sort == MATCH_SORT:
+        # 配對結果的排序需要「可轉介」（Python 計算），所以先取全部再排序分頁
+        everything = match_sorted(_to_items(conn, _select_rows(conn, where_sql, params, sort, order, limit=-1)), order)
+        start = (page - 1) * page_size
+        return ResumeListPage(items=everything[start:start + page_size], total=total, page=page, page_size=page_size)
+
     rows = _select_rows(
         conn, where_sql, params, sort, order, limit=page_size, offset=(page - 1) * page_size
     )
     items = _to_items(conn, rows)
     return ResumeListPage(items=items, total=total, page=page, page_size=page_size)
+
+
+MATCH_SORT = "match"
+# 配對結果的第一層順序（固定）：待確認 → 不符合 → 符合
+MATCH_RANK = {"待確認": 0, "不符合": 1, "符合": 2}
+
+
+def match_sorted(items: list[dict[str, object]], order: str) -> list[dict[str, object]]:
+    """配對結果排序：
+    第一層：待確認 → 不符合 → 符合（固定）。
+    第二層（同一組內）：標籤數量。標籤為 配對結果 + 職缺已關閉（只在符合）+ 可轉介。
+      order 為 desc 時數量多的在前，asc 時數量少的在前。
+    同數量時：可轉介排在職缺已關閉前面（只有職缺已關閉、沒有可轉介者排在後）。
+    最後以編號固定順序。"""
+    def key(item: dict[str, object]) -> tuple[int, int, int, int]:
+        referrable = 1 if item["referrable"] else 0
+        closed = 1 if item["job_closed"] and item["match_result"] == "符合" else 0
+        tags = 1 + closed + referrable
+        count = -tags if order != "asc" else tags
+        return (MATCH_RANK.get(str(item["match_result"]), 3), count, -referrable, -int(item["id"]))
+
+    return sorted(items, key=key)
 
 
 def _select_rows(
@@ -316,7 +347,7 @@ def _select_rows(
 
 
 def _missing_for_failed(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> dict[int, list[str]]:
-    """解析失敗的列：缺哪些必要欄位（與詳情頁相同的規則，見 detail.missing_fields）。其他列不計算。"""
+    """履歷資料不完整的列：缺哪些必要欄位（與詳情頁相同的規則，見 detail.missing_fields）。其他列不計算。"""
     from backend.features.resumes.detail import missing_fields
 
     failed = [r["id"] for r in rows if r["parse_failed"]]
@@ -326,31 +357,32 @@ def _missing_for_failed(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> di
     resumes = {
         r["id"]: dict(r)
         for r in conn.execute(
-            f"SELECT id, name, email, phone, school, major, degree FROM resumes WHERE id IN ({marks})", failed
+            f"SELECT id, name, email, phone, degree, job_id FROM resumes WHERE id IN ({marks})", failed
         )
     }
-    out: dict[int, list[str]] = {}
-    for rid in failed:
-        work = [dict(w) for w in conn.execute("SELECT 1 FROM work_experiences WHERE resume_id = ?", (rid,))]
-        skills = [s[0] for s in conn.execute("SELECT skill FROM resume_skills WHERE resume_id = ?", (rid,))]
-        out[rid] = missing_fields(resumes[rid], work, skills)
-    return out
+    return {rid: missing_fields(resumes[rid]) for rid in failed}
+
+
+def closed_job_ids(conn: sqlite3.Connection) -> set[int]:
+    """目前已關閉的職缺 id（A15）。"""
+    return {row["id"] for row in conn.execute("SELECT id FROM jobs WHERE is_open = 0")}
 
 
 def _to_items(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict[str, object]]:
     from backend.features.resumes.matching import referrable_ids
 
+    closed_jobs = closed_job_ids(conn)
+
     summaries = condition_summaries(conn, [r["id"] for r in rows])
     missing = _missing_for_failed(conn, rows)
-    # 配對結果「可轉介」：只有不符合且未結案者需要判定
-    referrable = set(
-        referrable_ids(conn, [r["id"] for r in rows if r["match_result"] == "不符合" and r["closed_at"] is None])
-    )
+    # 配對結果「可轉介」：所有未結案的履歷都需要判定（A12）
+    referrable = set(referrable_ids(conn, [r["id"] for r in rows if r["closed_at"] is None]))
     return [
         {
             "id": r["id"],
             "condition_summary": summaries.get(r["id"], ""),
             "referrable": r["id"] in referrable,
+            "job_closed": r["job_id"] in closed_jobs,
             "applied_at": _to_iso(r["applied_at"]),
             "received_at": _to_iso(r["received_at"]),
             "name": r["name"],
@@ -400,7 +432,8 @@ def list_resumes_for_export(
     ).fetchone()[0]
     if total > limit:
         raise ExportTooLargeError(total, limit)
-    return _to_items(conn, _select_rows(conn, where_sql, params, sort, order, limit=limit))
+    items = _to_items(conn, _select_rows(conn, where_sql, params, sort, order, limit=limit))
+    return match_sorted(items, order) if sort == MATCH_SORT else items
 
 
 def neighbor_ids(
@@ -417,15 +450,22 @@ def neighbor_ids(
     """
     where_sql, params = _where(conn, user, filters)
     scope_sql, scope_params = scope_condition(user, "v")
-    rows = conn.execute(
-        f"""
-        SELECT v.id FROM v_resume_base v
-        WHERE ({where_sql}) OR (v.id = ? AND {scope_sql})
-        ORDER BY {_order_by(sort, order)}
-        """,
-        [*params, resume_id, *scope_params],
-    ).fetchall()
-    ids = [r["id"] for r in rows]
+    combined_sql = f"({where_sql}) OR (v.id = ? AND {scope_sql})"
+    combined_params = [*params, resume_id, *scope_params]
+    if sort == MATCH_SORT:
+        # 配對結果的順序需要「可轉介」與「職缺已關閉」，與列表同樣在 Python 排序
+        items = match_sorted(_to_items(conn, _select_rows(conn, combined_sql, combined_params, sort, order, limit=-1)), order)
+        ids = [item["id"] for item in items]
+    else:
+        rows = conn.execute(
+            f"""
+            SELECT v.id FROM v_resume_base v
+            WHERE {combined_sql}
+            ORDER BY {_order_by(sort, order)}
+            """,
+            combined_params,
+        ).fetchall()
+        ids = [r["id"] for r in rows]
     if resume_id not in ids:
         return None, None
     index = ids.index(resume_id)

@@ -19,6 +19,7 @@ from backend.db import get_conn
 
 from ..common.errors import AppError
 from ..common.session import current_user_id
+from .excel import build_report_xlsx
 from .pdf import render_report_pdf
 from .service import Period, cards, report, taipei_today, trend_range, visible_jobs, weekly_trend
 
@@ -123,6 +124,38 @@ def get_report_pdf(
         return Response(
             content=pdf,
             media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+        )
+
+
+@router.get("/report.xlsx")
+def get_report_xlsx(
+    request: Request,
+    start: date,
+    end: date,
+    job_ids: Optional[List[int]] = Query(default=None),
+    compare_mode: str = Query(default="off", pattern="^(off|lastYear|custom)$"),
+    compare_start: Optional[date] = None,
+    user_id: int = Depends(current_user_id),
+) -> Response:
+    """週報 Excel（A11）：與 PDF 相同的範圍與篩選，全部區塊放在同一個工作表。"""
+    with closing(get_conn(request.app.state.db_path)) as conn:
+        try:
+            data = report(conn, user_id, Period(start, end), job_ids, compare_mode, compare_start)
+        except AppError as exc:
+            _raise(exc)
+        exporter = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()["name"]
+        per_job = bool(job_ids)
+        if per_job:
+            titles = [row["title"] for row in data["funnel"]["by_job"]]
+            job_label = "、".join(titles) if titles else "（期間內無資料）"
+        else:
+            job_label = "全部職缺"
+        content = build_report_xlsx(data, exporter=exporter, job_label=job_label, per_job=per_job)
+        filename = f"招募統計_{start:%Y%m%d}_{end:%Y%m%d}.xlsx"
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
         )
 

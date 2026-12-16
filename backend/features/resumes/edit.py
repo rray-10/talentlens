@@ -264,25 +264,34 @@ def _mark_manual(conn: sqlite3.Connection, resume_id: int, fields: list[str], op
                  (resume_id, *fields))
 
 
-def after_save(conn: sqlite3.Connection, resume_id: int) -> None:
-    """儲存後：補判定尚未進入流程的履歷；必要欄位齊全時清除解析失敗。不改已進入流程的履歷。"""
+def refresh_completeness(conn: sqlite3.Connection, resume_id: int) -> None:
+    """依完整性規則（A10）更新「履歷資料不完整」旗標（parse_failed）。
+    不完整者旗標為 1；完整者清除旗標，並依來源補上完整度。"""
     from backend.features.resumes.detail import missing_fields
+
+    row = conn.execute("SELECT * FROM resumes WHERE id = ?", (resume_id,)).fetchone()
+    if row is None:
+        return
+    incomplete = bool(missing_fields(dict(row)))
+    if bool(row["parse_failed"]) == incomplete:
+        return
+    if incomplete:
+        # 資料表規定：解析失敗時完整度為空
+        conn.execute("UPDATE resumes SET parse_failed = 1, completeness = NULL WHERE id = ?", (resume_id,))
+    else:
+        completeness = "部分" if row["source"] in ("小雞上工", "其他（待確認）") else "完整"
+        conn.execute("UPDATE resumes SET parse_failed = 0, completeness = ? WHERE id = ?",
+                     (completeness, resume_id))
+
+
+def after_save(conn: sqlite3.Connection, resume_id: int) -> None:
+    """儲存後：更新完整性旗標，再判定尚未進入流程的履歷（未齊全者不判定）。不改已進入流程的履歷。"""
     from backend.features.resumes.matching import evaluate_resume
 
-    row = conn.execute(
-        "SELECT match_result, stage, closed_at, parse_failed, source, name, email, phone, school, major, degree,"
-        " work_type FROM resumes WHERE id = ?", (resume_id,)).fetchone()
+    refresh_completeness(conn, resume_id)
+    row = conn.execute("SELECT stage, closed_at FROM resumes WHERE id = ?", (resume_id,)).fetchone()
     if row["closed_at"] is None and row["stage"] is None:
         evaluate_resume(conn, resume_id, reevaluate=True)
-    if row["parse_failed"]:
-        resume = dict(conn.execute(
-            "SELECT name, email, phone, school, major, degree FROM resumes WHERE id = ?", (resume_id,)).fetchone())
-        work = [dict(w) for w in conn.execute("SELECT 1 FROM work_experiences WHERE resume_id = ?", (resume_id,))]
-        skills = [s[0] for s in conn.execute("SELECT skill FROM resume_skills WHERE resume_id = ?", (resume_id,))]
-        if not missing_fields(resume, work, skills):
-            completeness = "部分" if row["source"] in ("小雞上工", "其他（待確認）") else "完整"
-            conn.execute("UPDATE resumes SET parse_failed = 0, completeness = ? WHERE id = ?",
-                         (completeness, resume_id))
 
 
 def save(conn: sqlite3.Connection, resume_id: int, changes: dict[str, Any], operator_id: int) -> dict[str, Any]:

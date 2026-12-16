@@ -92,8 +92,9 @@ function ResumeDetailContent({ id }: { id: number }) {
   const prevId = neighborsQuery.data?.prev_id ?? null;
   const nextId = neighborsQuery.data?.next_id ?? null;
   const r = detail.resume;
-  const canReferralCandidate = r.match_result === '不符合' && r.closed_at === null;
-  // 轉介區塊只在要轉介的履歷（不符合）或已有轉介紀錄時呈現
+  // A12：所有未結案的履歷都可以轉介
+  const canReferralCandidate = r.closed_at === null;
+  // 轉介區塊只在未結案的履歷或已有轉介紀錄時呈現
   const showReferral = canReferralCandidate || detail.referrals.length > 0;
 
   // 已結案：整頁底色稍微灰階，一眼就能看出是結案、不會再動的履歷（卡片維持白色）
@@ -135,7 +136,7 @@ function ResumeDetailContent({ id }: { id: number }) {
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          message={detail.resume.parse_failed ? '解析失敗' : '待人工補填'}
+          message={detail.resume.parse_failed ? '履歷資料不完整' : '待人工補填'}
           description={
             detail.resume.parse_failed
               ? `信件無法完整解析，請依原始信件補上。${

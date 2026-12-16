@@ -105,9 +105,11 @@ def test_parse_failure_cleared_when_required_fields_complete(
 
 
 def test_parse_failure_kept_while_required_missing(client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
-    rid = add_resume(job_id=JOB_A, parse_failed=1, name=None, completeness=None)
-    _patch(client, rid, {"name": "王小華"})
+    rid = add_resume(job_id=JOB_A, parse_failed=1, name=None, degree=None, completeness=None)
+    _patch(client, rid, {"name": "王小華"})  # 最高學歷仍缺
     assert conn.execute("SELECT parse_failed FROM resumes WHERE id = ?", (rid,)).fetchone()[0] == 1
+    _patch(client, rid, {"degree": "學士"})  # 必要欄位齊全，清除不完整標記
+    assert conn.execute("SELECT parse_failed FROM resumes WHERE id = ?", (rid,)).fetchone()[0] == 0
 
 
 def test_only_unentered_resumes_are_reevaluated(client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
@@ -164,3 +166,18 @@ def test_edit_appears_in_detail_history_without_field_content(
     assert edits[0]["operator"] is not None
     assert edits[0]["note"] == "編輯履歷"
     assert "祕密新名字" not in str(history)
+
+
+def test_incomplete_unentered_resume_is_reset_to_pending(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
+    # 尚未進入流程的履歷若變成不完整（例如學歷被清空），舊的配對結果撤回為待確認，不再進入比對
+    from backend.features.resumes.matching import evaluate_resume
+
+    rid = add_resume(job_id=JOB_A, match_result="符合")
+    conn.execute("INSERT INTO resume_match_results (resume_id, condition_id, verdict, rule_version, evaluated_at)"
+                 " SELECT ?, id, '符合', 1, datetime('now') FROM job_conditions WHERE job_id = ? LIMIT 1", (rid, JOB_A))
+    conn.execute("UPDATE resumes SET degree = NULL WHERE id = ?", (rid,))
+    conn.commit()
+    assert evaluate_resume(conn, rid, reevaluate=True) is None
+    row = conn.execute("SELECT match_result FROM resumes WHERE id = ?", (rid,)).fetchone()
+    assert row["match_result"] == "待確認"
+    assert conn.execute("SELECT COUNT(*) FROM resume_match_results WHERE resume_id = ?", (rid,)).fetchone()[0] == 0

@@ -42,6 +42,17 @@ export function getReport(period: Period, jobIds: number[], compare: CompareSpec
   return apiRequest<WeeklyReport>(`/dashboard/report?${params.toString()}`);
 }
 
+/** 週報 Excel（A11）：與 PDF 相同的範圍與篩選 */
+export function downloadReportExcel(period: Period, jobIds: number[], compare: CompareSpec): Promise<Blob> {
+  const params = new URLSearchParams({ start: period.start, end: period.end });
+  jobParams(params, jobIds);
+  compareParams(params, compare);
+  return apiDownload(
+    `/dashboard/report.xlsx?${params.toString()}`,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  );
+}
+
 /** 週報 PDF：呼叫後端 /dashboard/report.pdf */
 export function downloadReportPdf(period: Period, jobIds: number[], compare: CompareSpec): Promise<Blob> {
   const params = new URLSearchParams({ start: period.start, end: period.end });

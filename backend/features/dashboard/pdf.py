@@ -39,7 +39,7 @@ TEXT = colors.HexColor("#0F172A")
 MUTED = colors.HexColor("#475569")
 # 漏斗由淺到深，與畫面 FunnelChart 的 SHADES 相同
 FUNNEL_SHADES = [0.35, 0.55, 0.78, 1.0]
-STAGES = [("收到履歷", "received"), ("符合", "matched"), ("面試中", "interview"), ("已錄取", "hired")]
+STAGES = [("收到履歷", "received"), ("符合", "matched"), ("已安排面試", "interview"), ("已錄取", "hired")]
 SOURCE_ORDER = ["104", "111", "小雞上工", "內推", "自行投遞", "其他（待確認）"]
 SOURCE_COLORS = {
     "104": "#0F3B8C",
@@ -111,7 +111,7 @@ def _sorted_sources(rows: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda r: (SOURCE_ORDER.index(r["source"]) if r["source"] in SOURCE_ORDER else len(SOURCE_ORDER)))
 
 
-CROSS_METRICS = [("履歷量", None), ("符合率", "matched"), ("面試率", "interview"), ("錄取率", "hired")]
+CROSS_METRICS = [("履歷量", None), ("符合率", "matched"), ("邀約成功率", "interview"), ("錄取率", "hired")]
 
 
 def _cross_matrix(cells: list[dict], sources: list[str], metric: str | None, show_jobs: bool) -> tuple[list[str], list[list[str]]]:
@@ -215,7 +215,7 @@ def render_report_pdf(report: dict, *, exporter: str, job_label: str, per_job: b
     ]
 
     # 2) 四張摘要卡：數字大、率小；有對比期間時加上對比與差額
-    rate_cards = {"matched": ("符合率", "matched"), "interview": ("面試率", "interview"), "hired": ("錄取率", "hired")}
+    rate_cards = {"matched": ("符合率", "matched"), "interview": ("邀約成功率", "interview"), "hired": ("錄取率", "hired")}
     cards = []
     for label, key in STAGES:
         cells = [Paragraph(label, card_label), Paragraph(str(total[key]), card_value)]
@@ -244,7 +244,7 @@ def render_report_pdf(report: dict, *, exporter: str, job_label: str, per_job: b
 
     # 3) 渠道招募成效：依符合率由高到低（畫面預設排序），列出分子／分母以外的率
     sources = report["sources"]
-    ch_rows = [["渠道", "收到", "符合", "面試中", "已錄取", "符合率", "面試率", "錄取率"]]
+    ch_rows = [["渠道", "收到", "符合", "已安排面試", "已錄取", "符合率", "邀約成功率", "錄取率"]]
     ranked = sorted(sources["by_source"], key=lambda r: -(r["rates"]["matched"] or -1))
     for r in ranked:
         ch_rows.append([r["source"], str(r["received"]), str(r["matched"]), str(r["interview"]), str(r["hired"]),
@@ -254,7 +254,7 @@ def render_report_pdf(report: dict, *, exporter: str, job_label: str, per_job: b
                     _rate(t["rates"]["matched"]), _rate(t["rates"]["interview"]), _rate(t["rates"]["hired"])])
     story += [
         Paragraph("渠道招募成效", h2),
-        Paragraph("符合率 = 符合 ÷ 收到履歷；面試率 = 面試中 ÷ 符合；錄取率 = 已錄取 ÷ 面試中。", body),
+        Paragraph("符合率 = 符合 ÷ 收到履歷；邀約成功率 = 已安排面試 ÷ 符合；錄取率 = 已錄取 ÷ 已安排面試。", body),
         Spacer(1, 4),
         _donut(sources["by_source"], t["received"], 60 * mm),
         Spacer(1, 6),
@@ -298,7 +298,7 @@ def render_report_pdf(report: dict, *, exporter: str, job_label: str, per_job: b
             story.append(Spacer(1, 6))
 
     # 6) 各職缺比較
-    rows = [["職缺", "收到", "符合", "面試中", "已錄取", "符合率", "面試率", "錄取率"]]
+    rows = [["職缺", "收到", "符合", "已安排面試", "已錄取", "符合率", "邀約成功率", "錄取率"]]
     for row in by_job:
         rows.append([
             row["title"], str(row["received"]), str(row["matched"]), str(row["interview"]), str(row["hired"]),
