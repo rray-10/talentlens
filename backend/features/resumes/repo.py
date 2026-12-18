@@ -10,9 +10,11 @@
 #   - 預設只列未結案、近三個月的投遞；指定投遞日期範圍時以範圍為準。
 from __future__ import annotations
 
+import calendar
 import math
 import sqlite3
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 
 from backend.core.permissions import resume_visible
 
@@ -54,6 +56,19 @@ DEFAULT_SORT = "applied"
 DEFAULT_ORDER = "desc"
 
 UNCLASSIFIED = "unclassified"
+
+
+TAIPEI = timezone(timedelta(hours=8))
+
+
+def default_since() -> str:
+    """列表與首頁「可轉介」卡片共用的預設下界：只顯示近三個月的投遞（台北時間，同一日的三個月前）。"""
+    today = datetime.now(TAIPEI).date()
+    month = today.month - 3
+    year = today.year + (month - 1) // 12
+    month = (month - 1) % 12 + 1
+    day = min(today.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day).isoformat()
 
 
 @dataclass(frozen=True)

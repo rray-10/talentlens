@@ -139,22 +139,12 @@ def list_query(
         closed=closed,
         received_from=date_from,
         received_to=date_to,
-        since=_default_since(),
+        since=repo.default_since(),
         exp_min=exp_min,
         exp_max=exp_max,
         parse_failed=parse_failed,
     )
     return ListQuery(filters=filters, sort=sort, order=order)
-
-
-def _default_since() -> str:
-    """預設只顯示近三個月的投遞（台北時間，同一日的三個月前）；超過的需要調整收信日期範圍。"""
-    today = datetime.now(TAIPEI).date()
-    month = today.month - 3
-    year = today.year + (month - 1) // 12
-    month = (month - 1) % 12 + 1
-    day = min(today.day, calendar.monthrange(year, month)[1])
-    return date(year, month, day).isoformat()
 
 
 @router.get("")

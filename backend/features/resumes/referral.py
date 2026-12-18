@@ -239,7 +239,8 @@ def convert(conn: sqlite3.Connection, resume_id: int, referral_id: int, operator
         )
     _copy_history(conn, resume_id, new_id, operator_id, origin_match=src["match_result"], now=now)
     # 以目標職缺的條件重新判定；轉介的目標條件已全部符合，所以新履歷為符合，可以進入流程
-    evaluate_resume(conn, new_id, now=now, reevaluate=True)
+    # 不寫「待聯繫」歷程：新履歷直接進入「已聯繫」（見下方）
+    evaluate_resume(conn, new_id, now=now, reevaluate=True, record_entry=False)
     if conn.execute("SELECT match_result FROM resumes WHERE id = ?", (new_id,)).fetchone()["match_result"] != YES:
         raise FlowError(409, "TARGET_NOT_ELIGIBLE", "目標職缺的必要條件未全部符合，不能轉介成立")
     # 新履歷從「已聯繫」開始（求職者已同意，轉介本身就是已經聯繫過求職者）

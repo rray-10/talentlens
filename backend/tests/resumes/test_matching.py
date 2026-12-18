@@ -168,8 +168,9 @@ def test_per_condition_review_updates_overall_when_all_required_decided(
     row = conn.execute("SELECT is_manual, reviewed_by, reason FROM resume_match_results WHERE resume_id = ? AND condition_id = ?",
                        (rid, cert)).fetchone()
     assert (row["is_manual"], row["reviewed_by"], row["reason"]) == (1, ADMIN, "履歷附件有成績單")
-    event = conn.execute("SELECT event FROM status_history WHERE resume_id = ? ORDER BY id DESC LIMIT 1", (rid,)).fetchone()
-    assert event["event"] == "人工審核"
+    events = [r["event"] for r in conn.execute("SELECT event FROM status_history WHERE resume_id = ? ORDER BY id", (rid,))]
+    # 人工審核後進入流程：歷程有「人工審核」與「待聯繫」（符合即進入流程）
+    assert events[-2:] == ["人工審核", "流程變更"]
 
 
 def test_review_requires_reason_and_rejects_closed(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
@@ -198,3 +199,17 @@ def test_reevaluate_keeps_resumes_already_in_flow(conn: sqlite3.Connection, add_
     assert conn.execute("SELECT match_result FROM resumes WHERE id = ?", (fresh,)).fetchone()[0] == "不符合"
     # 條件已判定，但流程保留：判定列仍會寫入
     assert conn.execute("SELECT COUNT(*) FROM resume_match_results WHERE resume_id = ?", (in_flow,)).fetchone()[0] == 1
+
+
+def test_entering_flow_records_waiting_entry(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
+    # 符合即進入流程：歷程要有「流程變更（無 → 待聯繫）」，時間為判定時間
+    _job_conditions(conn, JOB_A, ("必要", "學歷", "大學", ">="))
+    rid = add_resume(degree="學士")
+    assert evaluate_resume(conn, rid) == "符合"
+    rows = conn.execute(
+        "SELECT event, old_value, new_value, changed_at FROM status_history WHERE resume_id = ? AND new_value = '待聯繫'",
+        (rid,),
+    ).fetchall()
+    assert len(rows) == 1
+    assert (rows[0]["event"], rows[0]["old_value"]) == ("流程變更", None)
+    assert rows[0]["changed_at"] is not None

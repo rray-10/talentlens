@@ -18,6 +18,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Sequence
 
 from ..common.errors import AppError, Forbidden, InvalidInput
+from backend.features.resumes import repo
+from backend.features.resumes.matching import referrable_ids
 
 TAIPEI = timezone(timedelta(hours=8))
 MAX_PERIOD_DAYS = 366  # 「最長一年」
@@ -147,12 +149,24 @@ def _rate(numerator: int, denominator: int) -> Optional[float]:
 # ---------------------------------------------------------------------------
 # 首頁四張即時卡片（不受週報日期與職缺篩選影響，只受權限影響）
 # ---------------------------------------------------------------------------
+def _live_ids(conn: sqlite3.Connection, base: str, params: tuple, since: str) -> list[int]:
+    """統計範圍內、未結案、已有職缺、且在列表預設期間（近三個月投遞）內的履歷 id（可轉介判定的輸入）。"""
+    return [
+        row[0]
+        for row in conn.execute(
+            f"SELECT r.id FROM resumes r WHERE {base} AND r.job_id IS NOT NULL"
+            " AND COALESCE(r.applied_at, r.received_at) >= ?",
+            params + (f"{since} 00:00:00",),
+        ).fetchall()
+    ]
+
+
 def cards(conn: sqlite3.Connection, user_id: int, today: date) -> dict:
     """四張卡片。只計未結案（與履歷列表預設一致，點進去的件數才會相同）。
 
     - today_new：今天收到的履歷
     - matched_contact：配對結果為符合、流程階段為待聯繫（HR 準備聯繫的工作入口）
-    - pending_referral：有轉介、轉介尚未成立（未回覆或求職者同意但尚未轉成新履歷）
+    - referrable：可轉介的履歷（近三個月投遞、未結案、未命中黑名單、有其他開放職缺的必要條件全部符合；與列表「可轉介」篩選＋預設期間相同）
     - parse_failed：解析失敗
     """
     scope, sp = _scope(conn, user_id)
@@ -169,11 +183,7 @@ def cards(conn: sqlite3.Connection, user_id: int, today: date) -> dict:
     return {
         "today_new": count("r.received_at >= ? AND r.received_at < ?", (today_lo, today_hi)),
         "matched_contact": count("r.match_result = '符合' AND r.stage = '待聯繫'", ()),
-        "pending_referral": count(
-            "EXISTS (SELECT 1 FROM referrals f WHERE f.source_resume_id = r.id"
-            " AND f.converted_resume_id IS NULL AND f.status IN ('未回覆','求職者同意'))",
-            (),
-        ),
+        "referrable": len(referrable_ids(conn, _live_ids(conn, base, sp, repo.default_since()))),
         "parse_failed": count("r.parse_failed = 1", ()),
     }
 

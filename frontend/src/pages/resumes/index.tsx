@@ -36,7 +36,7 @@ export function ResumesPage() {
   const editable = canEditResumes(user.role);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
-  const { data, isPending, isFetching, isError, error, refetch } = useQuery({
+  const { data, isPending, isFetching, isError, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ['resumes', 'list', params],
     queryFn: () => fetchResumeList(params),
     placeholderData: keepPreviousData,
@@ -47,12 +47,13 @@ export function ResumesPage() {
     queryFn: fetchJobOptions,
   });
 
-  // 網址頁碼超出範圍時，後端回最後一頁；把網址改成實際頁碼
+  // 網址頁碼超出範圍時，後端回最後一頁；把網址改成實際頁碼。
+  // 只在資料已是目前條件的結果時才比對（換頁、改條件中會先拿到上一組的暫時資料，若不跳過會把頁碼改回去）
   useEffect(() => {
-    if (data !== undefined && data.page !== values.page) {
+    if (data !== undefined && !isPlaceholderData && data.page !== values.page) {
       setValue('page', data.page);
     }
-  }, [data, values.page, setValue]);
+  }, [data, isPlaceholderData, values.page, setValue]);
 
   // 換頁、改條件後清除勾選（只支援同一頁內批次）
   const paramsKey = JSON.stringify(params);

@@ -82,6 +82,9 @@ export function TrendChart(props: TrendChartProps) {
     return () => ro.disconnect();
   }, []);
 
+  /** 比對期間的分桶（與本期等長、同一索引對齊），X 軸下方顯示對應日期 */
+  const compareAxis = primary?.compare ?? null;
+
   const columns = Math.max(1, current.length);
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
@@ -317,8 +320,30 @@ export function TrendChart(props: TrendChartProps) {
                 <text x={xOf(i)} y={PAD.top + plotH + 18} textAnchor="middle" fontSize={FONT} style={{ fill: b.current ? 'var(--tl-chart-current)' : 'var(--tl-muted)' }}>
                   {rangeText(b, granularity)}
                 </text>
+                {compareAxis?.[i] && (() => {
+                  // 比較期：虛線圖示（與比較期折線同樣式）加上對應日期
+                  const label = rangeText(compareAxis[i], granularity);
+                  const half = (label.length * 6.2) / 2;
+                  const yKey = PAD.top + plotH + 32;
+                  return (
+                    <g>
+                      <line
+                        x1={xOf(i) - half - 16}
+                        x2={xOf(i) - half - 4}
+                        y1={yKey}
+                        y2={yKey}
+                        strokeWidth={1.5}
+                        strokeDasharray="4 3"
+                        style={{ stroke: 'var(--tl-muted)' }}
+                      />
+                      <text x={xOf(i)} y={yKey + 4} textAnchor="middle" fontSize={FONT - 1} style={{ fill: 'var(--tl-muted)' }}>
+                        {label}
+                      </text>
+                    </g>
+                  );
+                })()}
                 {b.current && (
-                  <text x={xOf(i)} y={PAD.top + plotH + 34} textAnchor="middle" fontSize={FONT} style={{ fill: 'var(--tl-chart-current)' }}>統計中</text>
+                  <text x={xOf(i)} y={PAD.top + plotH + 50} textAnchor="middle" fontSize={FONT} style={{ fill: 'var(--tl-chart-current)' }}>統計中</text>
                 )}
               </g>
             ))}

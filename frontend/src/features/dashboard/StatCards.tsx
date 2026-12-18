@@ -1,6 +1,6 @@
 // 首頁即時卡片（四張，依序）：今日收到履歷、符合・待聯繫、待處理轉介、履歷資料不完整。
 // 件數來自 /api/dashboard/cards（只計未結案，與履歷列表預設一致）。
-// 點擊開啟對應的履歷篩選清單；「待處理轉介」清單尚未支援轉介篩選，點擊暫停（示意）。
+// 點擊開啟對應的履歷篩選清單；「可轉介履歷」帶入可轉介篩選，並依投遞日期由舊到新排序。
 import { Col, Row, Tooltip } from 'antd';
 import { ChevronRight, CircleAlert, FileWarning, GitBranch, Inbox, Send, type LucideIcon } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -10,7 +10,7 @@ interface CardItem {
   key: string;
   label: string;
   value: number;
-  query: string | null; // null = 清單尚未支援此篩選
+  query: string; // 履歷清單的網址條件
   icon: LucideIcon;
   alert?: boolean;
   info?: string;
@@ -20,8 +20,14 @@ export function StatCards({ cards, today }: { cards: DashboardCards; today: stri
   const navigate = useNavigate();
   const items: CardItem[] = [
     { key: 'today', label: '今日收到履歷', value: cards.today_new, query: `received_from=${today}&received_to=${today}`, icon: Inbox },
-    { key: 'contact', label: '符合・待聯繫', value: cards.matched_contact, query: 'match_result=符合&stage=待聯繫', icon: Send },
-    { key: 'referral', label: '待處理轉介', value: cards.pending_referral, query: null, icon: GitBranch },
+    { key: 'contact', label: '符合・待聯繫', value: cards.matched_contact, query: 'match_result=符合&status=待聯繫', icon: Send },
+    {
+      key: 'referral',
+      label: '可轉介履歷',
+      value: cards.referrable,
+      query: 'match_result=可轉介&sort=applied&order=asc',
+      icon: GitBranch,
+    },
     {
       key: 'parse',
       label: '履歷資料不完整',
@@ -37,15 +43,12 @@ export function StatCards({ cards, today }: { cards: DashboardCards; today: stri
     <Row gutter={[16, 16]}>
       {items.map((item) => {
         const Icon = item.icon;
-        const disabled = item.query === null;
         const button = (
           <button
             type="button"
             className={item.alert ? 'tl-kpi tl-kpi--alert' : 'tl-kpi'}
-            disabled={disabled}
-            onClick={() => item.query && navigate(`/resumes?${item.query}`)}
-            aria-label={`${item.label} ${item.value} 筆${disabled ? '，清單尚未支援此篩選' : '，點擊查看'}`}
-            style={disabled ? { cursor: 'not-allowed', opacity: 0.85 } : undefined}
+            onClick={() => navigate(`/resumes?${item.query}`)}
+            aria-label={`${item.label} ${item.value} 筆，點擊查看`}
           >
             <span className="tl-kpi-icon" aria-hidden="true">
               <Icon size={20} />
@@ -66,7 +69,7 @@ export function StatCards({ cards, today }: { cards: DashboardCards; today: stri
         );
         return (
           <Col xs={24} sm={12} xl={6} key={item.key}>
-            {disabled ? <Tooltip title="示意：履歷清單尚未支援轉介篩選，待接上後可點擊">{button}</Tooltip> : button}
+            {button}
           </Col>
         );
       })}

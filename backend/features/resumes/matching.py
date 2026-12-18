@@ -219,7 +219,7 @@ def _conditions(conn: sqlite3.Connection, job_id: int) -> list[Condition]:
 
 
 def evaluate_resume(conn: sqlite3.Connection, resume_id: int, now: str | None = None,
-                    reevaluate: bool = False) -> str | None:
+                    reevaluate: bool = False, *, record_entry: bool = True) -> str | None:
     """判定一份履歷，寫入每個條件的判定與提醒。回傳整體結果；不需要或不能判定時回傳 None。
 
     預設只判定待確認的履歷。reevaluate=True（職缺條件重新匯入時）也會判定已符合、不符合的履歷，
@@ -279,19 +279,28 @@ def evaluate_resume(conn: sqlite3.Connection, resume_id: int, now: str | None = 
     result = overall(results)
     in_flow = row["stage"] is not None
     if not in_flow:
-        apply_result(conn, resume_id, result)
+        apply_result(conn, resume_id, result, now, record_entry=record_entry)
     _evaluate_reminders(conn, resume_id, row["job_id"], facts)
     return result
 
 
-def apply_result(conn: sqlite3.Connection, resume_id: int, result: str) -> None:
-    """把整體結果寫回履歷：符合者進入「待聯繫」；待確認不動。"""
+def apply_result(conn: sqlite3.Connection, resume_id: int, result: str, now: str | None = None,
+                 *, record_entry: bool = True) -> None:
+    """把整體結果寫回履歷：符合者進入「待聯繫」（並寫入歷程，時間為判定時間）；待確認不動。"""
     if result == NO:
         conn.execute("UPDATE resumes SET match_result = '不符合' WHERE id = ?", (resume_id,))
     elif result == YES:
+        entered = conn.execute("SELECT stage FROM resumes WHERE id = ?", (resume_id,)).fetchone()["stage"] is None
         conn.execute(
             "UPDATE resumes SET match_result = '符合', stage = COALESCE(stage, '待聯繫') WHERE id = ?", (resume_id,)
         )
+        if entered and record_entry:
+            # 符合即進入流程：歷程記錄「待聯繫」的時間（與判定同一時間）
+            conn.execute(
+                "INSERT INTO status_history (resume_id, event, source, operator_id, old_value, new_value, changed_at)"
+                " VALUES (?, '流程變更', '系統', NULL, NULL, '待聯繫', COALESCE(?, datetime('now','+8 hours')))",
+                (resume_id, now),
+            )
     elif result == PENDING:
         conn.execute("UPDATE resumes SET match_result = '待確認' WHERE id = ? AND stage IS NULL", (resume_id,))
 
@@ -334,9 +343,9 @@ def review_condition(conn: sqlite3.Connection, resume_id: int, condition_id: int
     pending_required = any(t == "必要" and v == PENDING for t, v in results)
     if current["match_result"] == PENDING and current["stage"] is None:
         if NO in [v for t, v in results if t == "必要"]:
-            apply_result(conn, resume_id, NO)
+            apply_result(conn, resume_id, NO, now)
         elif not pending_required:
-            apply_result(conn, resume_id, overall(results))
+            apply_result(conn, resume_id, overall(results), now)
     current = conn.execute("SELECT match_result, stage FROM resumes WHERE id = ?", (resume_id,)).fetchone()
     return {"condition_id": condition_id, "verdict": verdict, "match_result": current["match_result"],
             "stage": current["stage"], "pending_conditions": sum(1 for _, v in results if v == PENDING)}

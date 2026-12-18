@@ -3,7 +3,7 @@
 export interface DashboardCards {
   today_new: number;
   matched_contact: number;
-  pending_referral: number;
+  referrable: number;
   parse_failed: number;
 }
 

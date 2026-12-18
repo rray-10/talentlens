@@ -107,7 +107,7 @@ class DashboardTests(unittest.TestCase):
         # 未結案：2,3,4,6,7,8,9
         self.assertEqual(c["today_new"], 1)  # 8
         self.assertEqual(c["matched_contact"], 1)  # 2（符合且待聯繫）
-        self.assertEqual(c["pending_referral"], 0)  # 測試資料沒有轉介
+        self.assertEqual(c["referrable"], 0)  # 測試資料沒有可轉介的履歷
         self.assertEqual(c["parse_failed"], 1)  # 6
 
     def test_cards_recruiter_sees_only_own_jobs(self):
