@@ -334,7 +334,8 @@ def get_detail(conn: sqlite3.Connection, user: CurrentUser, resume_id: int) -> d
             }
         )
     # 可轉介的職缺直接列在轉介區塊：還沒有轉介紀錄者以「未回覆」呈現（id 為 None，第一次操作時才建立）
-    if editable and r["closed_at"] is None and r["match_result"] == "不符合":
+    # A12：所有未結案的履歷都可轉介（與列表「可轉介」判斷一致），不限配對結果
+    if editable and r["closed_at"] is None:
         from .referral import eligible_target_jobs
 
         recorded = {ref["target_job_id"] for ref in conn.execute(

@@ -54,6 +54,18 @@ def test_open_resumes_of_any_result_can_be_referred(conn: sqlite3.Connection, ad
         assert [j["id"] for j in referral.eligible_target_jobs(conn, rid)] == [JOB_B], result
 
 
+def test_detail_lists_eligible_jobs_for_any_open_result(
+    client: TestClient, conn: sqlite3.Connection, add_resume: ResumeFactory
+) -> None:
+    """A12：符合的履歷也要在詳情的轉介區塊列出可轉介的職缺（之前只列不符合者）。"""
+    _skill_condition(conn, JOB_B, "Figma")
+    rid = add_resume(job_id=JOB_A, match_result="符合", skills=("Figma",))
+    res = client.get(f"/api/resumes/{rid}", headers=as_user(RECRUITER_A))
+    assert res.status_code == 200, res.text
+    targets = [(ref["target_job_id"], ref["status"]) for ref in res.json()["referrals"]]
+    assert targets == [(JOB_B, "未回覆")]
+
+
 def test_closed_resumes_cannot_be_referred(conn: sqlite3.Connection, add_resume: ResumeFactory) -> None:
     _skill_condition(conn, JOB_B, "Figma")
     rid = add_resume(job_id=JOB_A, match_result="不符合", skills=("Figma",))
